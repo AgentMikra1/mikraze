@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "mikraze",
+  "version": "${version}",
+  "name": "Mikraze HUD",
+  "description": "The Mikraze in-game menu: press Right Shift for HUD modules, zoom, fullbright, low fire and more.",
+  "authors": ["Mikra"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.mikraze.hud.MikrazeHud"] },
+  "mixins": ["mikraze.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": "~1.21.11",
+    "fabric-api": "*"
+  }
+}

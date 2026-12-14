@@ -1,0 +1,745 @@
+// Hide the console window on Windows release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use mikraze_core::auth::{self, AccountInfo, AccountStore, DeviceCode};
+use mikraze_core::launch::{self, Output};
+use mikraze_core::modrinth::{self, InstallReport, SearchResult};
+use mikraze_core::net::Net;
+use mikraze_core::paths::Paths;
+use mikraze_core::profiles::{self, ContentKind, Profile, Renderer};
+use mikraze_core::prism::{self, PrismInfo};
+use mikraze_core::settings::{AfterLaunch, LaunchMode, Settings};
+use mikraze_core::import::{self as importer, ImportOptions, ImportReport, Source};
+use mikraze_core::replays::{self, Replay};
+use mikraze_core::{fabric, perf, vulkan, Progress, Reporter};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::UpdaterExt;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+struct AppState {
+    paths: Paths,
+    net: Net,
+    vulkan: bool,
+    /// Installs and edits run one at a time so profile files never get half-written.
+    edit_lock: tokio::sync::Mutex<()>,
+    running: Mutex<HashSet<String>>,
+    /// Last results of scanning other launchers.
+    sources: Mutex<Vec<Source>>,
+}
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn reporter(app: &AppHandle, profile_id: &str) -> Reporter {
+    let app = app.clone();
+    let id = profile_id.to_string();
+    Arc::new(move |p: Progress| {
+        let _ = app.emit("progress", ProgressEvent { profile_id: id.clone(), progress: p });
+    })
+}
+
+#[derive(Clone, Serialize)]
+struct ProgressEvent {
+    profile_id: String,
+    progress: Progress,
+}
+
+#[derive(Clone, Serialize)]
+struct LogEvent {
+    profile_id: String,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+struct GameState {
+    profile_id: String,
+    running: bool,
+    exit_code: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct Bootstrap {
+    profiles: Vec<Profile>,
+    accounts: Vec<AccountInfo>,
+    settings: Settings,
+    vulkan: bool,
+    perf_mods: Vec<(String, String)>,
+    data_dir: String,
+    prism: Option<PrismInfo>,
+    version: String,
+}
+
+#[derive(Serialize)]
+struct ProfileResult {
+    profile: Profile,
+    report: InstallReport,
+}
+
+#[tauri::command]
+fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
+    Bootstrap {
+        profiles: profiles::list(&state.paths),
+        accounts: AccountStore::load(&state.paths).info(),
+        settings: Settings::load(&state.paths),
+        vulkan: state.vulkan,
+        perf_mods: perf::PERF_MODS.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        data_dir: state.paths.root.to_string_lossy().into_owned(),
+        prism: prism::detect(&Settings::load(&state.paths).prism_exe),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+#[tauri::command]
+fn prism_status(state: State<'_, AppState>, exe: Option<String>) -> Option<PrismInfo> {
+    let exe = exe.unwrap_or_else(|| Settings::load(&state.paths).prism_exe);
+    prism::detect(&exe)
+}
+
+#[tauri::command]
+async fn pick_prism_exe(app: AppHandle) -> Res<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_title("Find prismlauncher.exe").add_filter("Prism Launcher", &["exe"]).blocking_pick_file()
+    })
+    .await
+    .map_err(err)?;
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+async fn game_versions(state: State<'_, AppState>, snapshots: bool) -> Res<Vec<String>> {
+    let list = fabric::game_versions(&state.net).await.map_err(err)?;
+    Ok(list.into_iter().filter(|v| snapshots || v.stable).map(|v| v.version).collect())
+}
+
+#[tauri::command]
+async fn create_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    mc_version: String,
+    renderer: Renderer,
+    ram_mb: u32,
+) -> Res<ProfileResult> {
+    let _guard = state.edit_lock.lock().await;
+    let name = if name.trim().is_empty() { mc_version.clone() } else { name };
+    let loader = fabric::latest_loader(&state.net, &mc_version).await.map_err(err)?;
+    let mut profile = Profile::new(&name, &mc_version, &loader, renderer, ram_mb.clamp(1024, 32768));
+    profiles::save(&state.paths, &profile).map_err(err)?;
+    let rep = reporter(&app, &profile.id);
+    let report = perf::apply(&state.net, &state.paths, &mut profile, renderer.uses_vulkan(state.vulkan), &rep)
+        .await
+        .map_err(err)?;
+    Ok(ProfileResult { profile, report })
+}
+
+#[tauri::command]
+fn get_profile(state: State<'_, AppState>, id: String) -> Res<Profile> {
+    profiles::load(&state.paths, &id).map_err(err)
+}
+
+#[tauri::command]
+async fn update_profile(
+    state: State<'_, AppState>,
+    id: String,
+    name: Option<String>,
+    ram_mb: Option<u32>,
+    renderer: Option<Renderer>,
+    join_server: Option<String>,
+) -> Res<ProfileResult> {
+    let _guard = state.edit_lock.lock().await;
+    let mut p = profiles::load(&state.paths, &id).map_err(err)?;
+    if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
+        p.name = n.trim().to_string();
+    }
+    if let Some(r) = ram_mb {
+        p.ram_mb = r.clamp(1024, 32768);
+    }
+    if let Some(s) = join_server {
+        p.join_server = s.trim().to_string();
+    }
+    let mut report = InstallReport::default();
+    if let Some(r) = renderer {
+        p.renderer = r;
+        profiles::save(&state.paths, &p).map_err(err)?;
+        report = perf::sync_renderer(&state.net, &state.paths, &mut p, r.uses_vulkan(state.vulkan))
+            .await
+            .map_err(err)?;
+    }
+    profiles::save(&state.paths, &p).map_err(err)?;
+    Ok(ProfileResult { profile: p, report })
+}
+
+#[tauri::command]
+async fn reapply_perf(app: AppHandle, state: State<'_, AppState>, id: String) -> Res<ProfileResult> {
+    let _guard = state.edit_lock.lock().await;
+    let mut p = profiles::load(&state.paths, &id).map_err(err)?;
+    p.hud_opt_out = false; // "Re-check boosts" also brings the HUD back if it was removed
+    let rep = reporter(&app, &id);
+    let use_vk = p.renderer.uses_vulkan(state.vulkan);
+    let report = perf::apply(&state.net, &state.paths, &mut p, use_vk, &rep).await.map_err(err)?;
+    Ok(ProfileResult { profile: p, report })
+}
+
+#[tauri::command]
+fn delete_profile(state: State<'_, AppState>, id: String) -> Res<()> {
+    if state.running.lock().unwrap().contains(&id) {
+        return Err("Close the game first.".into());
+    }
+    if let Some(info) = prism::detect(&Settings::load(&state.paths).prism_exe) {
+        // Remove the linked Prism instance first (only the link, never the files it points to).
+        let _ = prism::remove_instance(&info, &id);
+    }
+    profiles::delete(&state.paths, &id).map_err(err)
+}
+
+#[tauri::command]
+async fn search(
+    state: State<'_, AppState>,
+    profile_id: String,
+    kind: ContentKind,
+    query: String,
+    offset: u64,
+) -> Res<SearchResult> {
+    let p = profiles::load(&state.paths, &profile_id).map_err(err)?;
+    modrinth::search(&state.net, kind, &query, &p.mc_version, offset).await.map_err(err)
+}
+
+#[tauri::command]
+async fn install(state: State<'_, AppState>, profile_id: String, project_id: String, kind: ContentKind) -> Res<ProfileResult> {
+    let _guard = state.edit_lock.lock().await;
+    let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
+    let report = modrinth::install(&state.net, &state.paths, &mut p, &project_id, kind, false)
+        .await
+        .map_err(err)?;
+    Ok(ProfileResult { profile: p, report })
+}
+
+#[tauri::command]
+async fn set_enabled(state: State<'_, AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<Profile> {
+    let _guard = state.edit_lock.lock().await;
+    let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
+    profiles::set_enabled(&state.paths, &mut p, &project_id, enabled).map_err(err)?;
+    Ok(p)
+}
+
+#[tauri::command]
+async fn remove_content(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<Profile> {
+    let _guard = state.edit_lock.lock().await;
+    let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
+    profiles::remove_content(&state.paths, &mut p, &project_id).map_err(err)?;
+    Ok(p)
+}
+
+/// Sub-folders the profile page can open directly.
+const OPENABLE: &[&str] = &["mods", "resourcepacks", "shaderpacks", "saves", "screenshots", "replay_recordings", "flashback", "config", "logs", "crash-reports"];
+
+#[tauri::command]
+fn open_folder(app: AppHandle, state: State<'_, AppState>, profile_id: String, sub: Option<String>) -> Res<()> {
+    if profile_id.is_empty() || profile_id.contains(['/', '\\', '.']) {
+        return Err("bad profile".into());
+    }
+    let mut dir = state.paths.game_dir(&profile_id);
+    if let Some(sub) = sub.filter(|s| !s.is_empty()) {
+        if !OPENABLE.contains(&sub.as_str()) {
+            return Err("unknown folder".into());
+        }
+        dir = dir.join(&sub);
+        if sub == "flashback" {
+            dir = dir.join("replays");
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+fn save_settings(state: State<'_, AppState>, settings: Settings) -> Res<()> {
+    settings.save(&state.paths).map_err(err)
+}
+
+#[tauri::command]
+fn add_offline(state: State<'_, AppState>, name: String) -> Res<Vec<AccountInfo>> {
+    let mut store = AccountStore::load(&state.paths);
+    store.upsert(auth::offline_account(&name).map_err(err)?);
+    store.save(&state.paths).map_err(err)?;
+    Ok(store.info())
+}
+
+#[tauri::command]
+async fn login_start(app: AppHandle, state: State<'_, AppState>) -> Res<DeviceCode> {
+    let settings = Settings::load(&state.paths);
+    let code = auth::start_device_login(&state.net, &settings.client_id).await.map_err(err)?;
+    let _ = app.opener().open_url(&code.verification_uri, None::<&str>);
+    Ok(code)
+}
+
+#[tauri::command]
+async fn login_finish(state: State<'_, AppState>, code: DeviceCode) -> Res<Vec<AccountInfo>> {
+    let settings = Settings::load(&state.paths);
+    let account = auth::finish_device_login(&state.net, &settings.client_id, &code).await.map_err(err)?;
+    let mut store = AccountStore::load(&state.paths);
+    store.upsert(account);
+    store.save(&state.paths).map_err(err)?;
+    Ok(store.info())
+}
+
+#[tauri::command]
+fn set_active_account(state: State<'_, AppState>, uuid: String) -> Res<Vec<AccountInfo>> {
+    let mut store = AccountStore::load(&state.paths);
+    if store.accounts.iter().any(|a| a.uuid == uuid) {
+        store.active = Some(uuid);
+    }
+    store.save(&state.paths).map_err(err)?;
+    Ok(store.info())
+}
+
+#[tauri::command]
+fn remove_account(state: State<'_, AppState>, uuid: String) -> Res<Vec<AccountInfo>> {
+    let mut store = AccountStore::load(&state.paths);
+    store.remove(&uuid);
+    store.save(&state.paths).map_err(err)?;
+    Ok(store.info())
+}
+
+#[derive(Serialize)]
+struct LaunchInfo {
+    via: String,
+    account: Option<String>,
+}
+
+fn after_launch_without_tracking(app: &AppHandle, mode: &AfterLaunch) {
+    match mode {
+        AfterLaunch::Close => {
+            let app2 = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                app2.exit(0);
+            });
+        }
+        // Prism owns the game process, so we can't see it close: minimise instead of hiding.
+        AfterLaunch::Hide => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.minimize();
+            }
+        }
+        AfterLaunch::Keep => {}
+    }
+}
+
+#[tauri::command]
+async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: String) -> Res<LaunchInfo> {
+    if state.running.lock().unwrap().contains(&profile_id) {
+        return Err("This profile is already running.".into());
+    }
+    let settings = Settings::load(&state.paths);
+    let mut profile = profiles::load(&state.paths, &profile_id).map_err(err)?;
+    {
+        // Keep the Mikraze HUD present and up to date (it ships inside the launcher).
+        let _guard = state.edit_lock.lock().await;
+        let _ = mikraze_core::hud::ensure(&state.net, &state.paths, &mut profile).await;
+    }
+    let mut store = AccountStore::load(&state.paths);
+
+    // Decide how to start: our own Microsoft login, Prism, or direct/offline.
+    let has_own_msa = store.active_account().map(|a| a.kind == auth::AccountKind::Microsoft).unwrap_or(false);
+    let prism_info = prism::detect(&settings.prism_exe);
+    let use_prism = match settings.launch_mode {
+        LaunchMode::Prism => true,
+        LaunchMode::Direct => false,
+        LaunchMode::Auto => !has_own_msa && prism_info.as_ref().map(|p| !p.accounts.is_empty()).unwrap_or(false),
+    };
+    if use_prism {
+        let info = prism_info.ok_or("Prism Launcher wasn't found. Install it from prismlauncher.org, or set its location in Settings → Online play.")?;
+        if info.accounts.is_empty() {
+            return Err("Log in to Prism once first: open Prism Launcher → Accounts → Add Microsoft. Then press Play again.".into());
+        }
+        let rep = reporter(&app, &profile_id);
+        let java = launch::java_for(&state.net, &state.paths, &profile, &settings, &rep).await.map_err(err)?;
+        mikraze_core::report(&rep, "Starting through Prism", 1, 1);
+        let instance = prism::sync_instance(&info, &state.paths, &profile, &java, &settings).map_err(err)?;
+        let account = if info.accounts.iter().any(|a| a == &settings.prism_account) {
+            Some(settings.prism_account.clone())
+        } else {
+            info.default_account.clone().or_else(|| info.accounts.first().cloned())
+        };
+        prism::launch(&info, &instance, account.as_deref(), Some(&profile.join_server)).map_err(err)?;
+        let mut p = profile.clone();
+        p.last_played = Some(mikraze_core::now_secs());
+        let _ = profiles::save(&state.paths, &p);
+        after_launch_without_tracking(&app, &settings.after_launch);
+        return Ok(LaunchInfo { via: "prism".into(), account });
+    }
+
+    let mut account = store.active_account().cloned().ok_or("Add an account first (top right), or set up Prism for online play in Settings.")?;
+    if let Some(fresh) = auth::ensure_fresh(&state.net, &settings.client_id, &account).await.map_err(err)? {
+        store.upsert(fresh.clone());
+        store.save(&state.paths).map_err(err)?;
+        account = fresh;
+    }
+
+    let rep = reporter(&app, &profile_id);
+    let (java, args) = launch::prepare(&state.net, &state.paths, &profile, &account, &settings, &rep)
+        .await
+        .map_err(err)?;
+
+    let log_file = state.paths.game_dir(&profile_id).join("logs").join("launcher-output.log");
+    let output = if settings.after_launch == AfterLaunch::Close { Output::File(log_file) } else { Output::Piped };
+    let mut child = launch::spawn(&state.paths, &profile, &java, &args, output).map_err(err)?;
+    state.running.lock().unwrap().insert(profile_id.clone());
+    let _ = app.emit("game-state", GameState { profile_id: profile_id.clone(), running: true, exit_code: None });
+
+    let launched = LaunchInfo { via: "direct".into(), account: Some(account.name.clone()) };
+    match settings.after_launch {
+        AfterLaunch::Close => {
+            // The game keeps running on its own; quitting frees all of the launcher's memory.
+            let app2 = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+                app2.exit(0);
+            });
+            return Ok(launched);
+        }
+        AfterLaunch::Hide => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.hide();
+            }
+        }
+        AfterLaunch::Keep => {}
+    }
+
+    for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>),
+                   child.stderr.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>)]
+        .into_iter()
+        .flatten()
+    {
+        let app2 = app.clone();
+        let id = profile_id.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut lines = BufReader::new(stream).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = app2.emit("game-log", LogEvent { profile_id: id.clone(), line });
+            }
+        });
+    }
+
+    let app2 = app.clone();
+    let id = profile_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let code = child.wait().await.ok().and_then(|s| s.code());
+        if let Some(st) = app2.try_state::<AppState>() {
+            st.running.lock().unwrap().remove(&id);
+        }
+        if let Some(w) = app2.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        let _ = app2.emit("game-state", GameState { profile_id: id, running: false, exit_code: code });
+    });
+    Ok(launched)
+}
+
+// ---------------- import ----------------
+
+fn remember_sources(state: &AppState, found: &[Source]) {
+    let mut all = state.sources.lock().unwrap();
+    for s in found {
+        if !all.iter().any(|x| x.id == s.id) {
+            all.push(s.clone());
+        }
+    }
+}
+
+#[tauri::command]
+async fn scan_imports(state: State<'_, AppState>) -> Res<Vec<Source>> {
+    let ours = state.paths.instances();
+    let found: Vec<Source> = tauri::async_runtime::spawn_blocking(importer::scan_all)
+        .await
+        .map_err(err)?
+        .into_iter()
+        .filter(|s| !s.game_dir.starts_with(&ours))
+        .collect();
+    remember_sources(&state, &found);
+    Ok(found)
+}
+
+#[tauri::command]
+async fn scan_import_folder(app: AppHandle, state: State<'_, AppState>) -> Res<Vec<Source>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Pick a launcher or instance folder").blocking_pick_folder())
+        .await
+        .map_err(err)?;
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else { return Ok(vec![]) };
+    let found = tauri::async_runtime::spawn_blocking(move || importer::scan_folder(&dir)).await.map_err(err)?;
+    if found.is_empty() {
+        return Err("No Minecraft data found in that folder. Pick the instance folder (the one with mods, saves or options.txt).".into());
+    }
+    remember_sources(&state, &found);
+    Ok(found)
+}
+
+#[derive(Serialize)]
+struct ImportResult {
+    profile: Profile,
+    report: ImportReport,
+}
+
+#[tauri::command]
+async fn run_import(app: AppHandle, state: State<'_, AppState>, source_id: String, options: ImportOptions) -> Res<ImportResult> {
+    let source = importer::find(&state.sources.lock().unwrap(), &source_id).map_err(err)?;
+    let _guard = state.edit_lock.lock().await;
+    let rep = reporter(&app, &format!("import:{source_id}"));
+    let use_vk = options.renderer.uses_vulkan(state.vulkan);
+    let (profile, report) = importer::run(&state.net, &state.paths, &source, &options, use_vk, &rep).await.map_err(err)?;
+    Ok(ImportResult { profile, report })
+}
+
+// ---------------- replays ----------------
+
+#[tauri::command]
+async fn list_replays(state: State<'_, AppState>, include_external: bool) -> Res<Vec<Replay>> {
+    let paths = state.paths.clone();
+    let mut external: Vec<Source> = vec![];
+    if include_external {
+        if state.sources.lock().unwrap().is_empty() {
+            let found = tauri::async_runtime::spawn_blocking(importer::scan_all).await.map_err(err)?;
+            remember_sources(&state, &found);
+        }
+        external = state.sources.lock().unwrap().clone();
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = vec![];
+        for p in profiles::list(&paths) {
+            for (file, kind) in replays::find_files(&paths.game_dir(&p.id)) {
+                out.push(replays::read(&file, kind, &p.name, Some(p.id.clone())));
+            }
+        }
+        let ours = paths.instances();
+        for s in external.iter().filter(|s| !s.game_dir.starts_with(&ours)) {
+            for (file, kind) in replays::find_files(&s.game_dir) {
+                out.push(replays::read(&file, kind, &format!("{} · {}", s.launcher, s.name), None));
+            }
+        }
+        out.sort_by(|a, b| b.modified.cmp(&a.modified));
+        out
+    })
+    .await
+    .map_err(err)
+}
+
+fn replay_path(path: &str) -> Res<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !(ext == "mcpr" || ext == "zip") || !p.is_file() {
+        return Err("Not a replay file.".into());
+    }
+    Ok(p)
+}
+
+#[tauri::command]
+async fn replay_thumb(state: State<'_, AppState>, path: String) -> Res<Option<String>> {
+    let p = replay_path(&path)?;
+    let paths = state.paths.clone();
+    tauri::async_runtime::spawn_blocking(move || replays::thumbnail(&paths, &p)).await.map_err(err)
+}
+
+#[derive(Serialize)]
+struct ReplayLaunch {
+    profile_id: String,
+    profile_name: String,
+    /// The Mikraze HUD can open it straight into the editor (1.21.11).
+    auto_open: bool,
+    installed_mod: Option<String>,
+}
+
+/// Gets a profile ready to open a replay in its editor: picks the right profile, installs
+/// Flashback/ReplayMod if needed and leaves an "open this replay" note for the Mikraze HUD.
+/// The frontend then presses Play on that profile.
+#[tauri::command]
+async fn prepare_replay(state: State<'_, AppState>, path: String) -> Res<ReplayLaunch> {
+    let file = replay_path(&path)?;
+    let kind = replays::kind_of(&file).ok_or("Not a replay file.")?;
+    let (slug, mod_name) = match kind {
+        replays::ReplayKind::Flashback => ("flashback", "Flashback"),
+        replays::ReplayKind::ReplayMod => ("replaymod", "ReplayMod"),
+    };
+    let info = {
+        let f = file.clone();
+        let k = kind.clone();
+        tauri::async_runtime::spawn_blocking(move || replays::read(&f, k, "", None)).await.map_err(err)?
+    };
+    let all = profiles::list(&state.paths);
+    // 1. The profile the replay is stored in. 2. A profile on the replay's Minecraft version,
+    //    preferring one that already has the replay mod.
+    let owner = all.iter().find(|p| file.starts_with(state.paths.game_dir(&p.id))).cloned();
+    let picked = owner.or_else(|| {
+        let same: Vec<&Profile> = all.iter().filter(|p| Some(&p.mc_version) == info.mc_version.as_ref()).collect();
+        same.iter().find(|p| p.content.iter().any(|c| c.slug == slug)).or(same.first()).map(|p| (*p).clone())
+    });
+    let Some(picked) = picked else {
+        return Err(match &info.mc_version {
+            Some(v) => format!("This replay was recorded on Minecraft {v}, and you have no Mikraze profile for {v}. Create one (or import that launcher's instance) and try again."),
+            None => "Couldn't tell which Minecraft version this replay is from. Import the launcher instance it came from first.".into(),
+        });
+    };
+    let _guard = state.edit_lock.lock().await;
+    let mut profile = profiles::load(&state.paths, &picked.id).map_err(err)?;
+    let mut installed_mod = None;
+    if !profile.content.iter().any(|c| c.slug == slug) {
+        modrinth::install(&state.net, &state.paths, &mut profile, slug, ContentKind::Mod, false)
+            .await
+            .map_err(|e| format!("Couldn't add {mod_name} to {}: {e}", profile.name))?;
+        installed_mod = Some(mod_name.to_string());
+    } else if let Some(c) = profile.content.iter().find(|c| c.slug == slug && !c.enabled).map(|c| c.project_id.clone()) {
+        profiles::set_enabled(&state.paths, &mut profile, &c, true).map_err(err)?;
+    }
+    let hud = mikraze_core::hud::ensure(&state.net, &state.paths, &mut profile).await.unwrap_or(false);
+    let hud_enabled = profile.content.iter().any(|c| c.project_id == mikraze_core::hud::PROJECT_ID && c.enabled);
+    let auto_open = hud && hud_enabled;
+    if auto_open {
+        replays::write_open_request(&state.paths.game_dir(&profile.id), &file, &kind).map_err(err)?;
+    }
+    Ok(ReplayLaunch { profile_id: profile.id.clone(), profile_name: profile.name.clone(), auto_open, installed_mod })
+}
+
+#[tauri::command]
+fn reveal_replay(app: AppHandle, path: String) -> Res<()> {
+    let p = replay_path(&path)?;
+    app.opener().reveal_item_in_dir(p).map_err(err)
+}
+
+#[tauri::command]
+fn delete_replay(state: State<'_, AppState>, path: String) -> Res<()> {
+    let p = replay_path(&path)?;
+    if !p.starts_with(state.paths.instances()) {
+        return Err("Only replays in Mikraze profiles can be deleted from here.".into());
+    }
+    std::fs::remove_file(p).map_err(err)
+}
+
+// ---------------- self-update ----------------
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    configured: bool,
+    available: bool,
+    current: String,
+    version: Option<String>,
+    notes: Option<String>,
+}
+
+fn updates_configured(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .map(|u| {
+            u["pubkey"].as_str().map(|k| !k.trim().is_empty()).unwrap_or(false)
+                && u["endpoints"].as_array().map(|e| !e.is_empty()).unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Res<UpdateInfo> {
+    let current = app.package_info().version.to_string();
+    if !updates_configured(&app) {
+        return Ok(UpdateInfo { configured: false, available: false, current, version: None, notes: None });
+    }
+    let update = app.updater().map_err(err)?.check().await.map_err(err)?;
+    Ok(match update {
+        Some(u) => UpdateInfo { configured: true, available: true, current, version: Some(u.version.clone()), notes: u.body.clone() },
+        None => UpdateInfo { configured: true, available: false, current, version: None, notes: None },
+    })
+}
+
+#[derive(Clone, Serialize)]
+struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
+    done: bool,
+}
+
+/// Downloads the new version, installs it and restarts Mikraze. Profiles and settings are untouched.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Res<()> {
+    let update = app.updater().map_err(err)?.check().await.map_err(err)?.ok_or("You're already on the latest version.")?;
+    let mut downloaded: u64 = 0;
+    let a1 = app.clone();
+    let a2 = app.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = a1.emit("update-progress", UpdateProgress { downloaded, total, done: false });
+            },
+            move || {
+                let _ = a2.emit("update-progress", UpdateProgress { downloaded: 0, total: None, done: true });
+            },
+        )
+        .await
+        .map_err(err)?;
+    app.restart();
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(|app| {
+            let root = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&root)?;
+            let state = AppState {
+                paths: Paths::new(root),
+                net: Net::new()?,
+                vulkan: vulkan::supports_vulkan_1_2(),
+                edit_lock: tokio::sync::Mutex::new(()),
+                running: Mutex::new(HashSet::new()),
+                sources: Mutex::new(Vec::new()),
+            };
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            bootstrap,
+            game_versions,
+            create_profile,
+            get_profile,
+            update_profile,
+            reapply_perf,
+            delete_profile,
+            search,
+            install,
+            set_enabled,
+            remove_content,
+            open_folder,
+            save_settings,
+            add_offline,
+            login_start,
+            login_finish,
+            set_active_account,
+            remove_account,
+            launch_game,
+            prism_status,
+            pick_prism_exe,
+            scan_imports,
+            scan_import_folder,
+            run_import,
+            list_replays,
+            replay_thumb,
+            prepare_replay,
+            check_update,
+            install_update,
+            reveal_replay,
+            delete_replay,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Mikraze");
+}

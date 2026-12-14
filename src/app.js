@@ -1,0 +1,1105 @@
+// Mikraze UI. Plain JS, no framework: keeps the launcher small and fast.
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const mb = (v) => (v >= 1024 ? `${(v / 1024).toFixed(v % 1024 ? 1 : 0)} GB` : `${v} MB`);
+const fmtNum = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)}k` : `${n}`);
+const RENDER_NAMES = { auto: "Auto", vulkan: "Vulkan", opengl: "OpenGL" };
+
+const state = {
+  profiles: [],
+  accounts: [],
+  settings: null,
+  vulkan: false,
+  perfMods: [],
+  current: null, // selected profile id
+  running: new Set(),
+  busy: new Set(),
+  log: {}, // profile id -> lines
+  browse: { kind: "mod", q: "", offset: 0, total: 0 },
+  view: "profile", // or "replays"
+  replays: [],
+  rp: { kind: "all", source: "", q: "" },
+  versions: null, // Fabric-supported Minecraft versions (for import)
+  prism: null, // Prism Launcher info, when installed
+};
+
+// Mirrors the backend's choice of how Play starts the game.
+function playVia() {
+  const s = state.settings || {};
+  const active = state.accounts.find((a) => a.active);
+  const prismReady = !!(state.prism && state.prism.accounts.length);
+  if (s.launch_mode === "prism") return "prism";
+  if (s.launch_mode === "direct") return "direct";
+  return active?.kind !== "microsoft" && prismReady ? "prism" : "direct";
+}
+function prismAccount() {
+  const p = state.prism;
+  if (!p) return null;
+  return p.accounts.includes(state.settings.prism_account) ? state.settings.prism_account : p.default_account || p.accounts[0] || null;
+}
+
+// ---------- helpers ----------
+function toast(msg, detail = "", error = false) {
+  const el = document.createElement("div");
+  const life = error ? 9000 : 5000;
+  el.className = "toast" + (error ? " error" : "");
+  el.style.setProperty("--life", life + "ms");
+  el.innerHTML = `<b>${esc(msg)}</b>` + (detail ? `<small>${esc(detail)}</small>` : "");
+  $("toasts").appendChild(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, life);
+}
+
+async function call(cmd, args, { quiet = false } = {}) {
+  try {
+    return await invoke(cmd, args);
+  } catch (e) {
+    if (!quiet) toast("Something went wrong", String(e), true);
+    throw e;
+  }
+}
+
+function reportToast(report, label) {
+  if (!report) return;
+  const added = report.installed.length;
+  const skipped = report.skipped.map((s) => `${s.name}: ${s.reason}`).join(" · ");
+  if (added || skipped) toast(added ? `${label}: added ${added}` : label, skipped ? `Skipped: ${skipped}` : report.installed.join(", "));
+}
+
+const profile = () => state.profiles.find((p) => p.id === state.current);
+
+function upsertProfile(p) {
+  const i = state.profiles.findIndex((x) => x.id === p.id);
+  if (i >= 0) state.profiles[i] = p;
+  else state.profiles.unshift(p);
+}
+
+function usesVulkan(p) {
+  return p.renderer === "vulkan" || (p.renderer === "auto" && state.vulkan);
+}
+
+function vanillaVulkan(v) {
+  const [maj, min] = v.split(/[^0-9]/).map(Number);
+  return maj > 26 || (maj === 26 && min >= 2);
+}
+
+// ---------- rendering ----------
+function renderSidebar() {
+  $("profile-list").innerHTML = state.profiles
+    .map((p, i) => `
+      <button class="pcard ${p.id === state.current ? "active" : ""}" data-id="${p.id}" style="--i:${i}">
+        <span class="ver">${esc(p.mc_version)}</span>
+        <span class="pinfo">
+          <span class="pname">${esc(p.name)}</span>
+          <span class="psub">${state.running.has(p.id) ? '<span class="live">● In game</span>' : `${usesVulkan(p) ? "Vulkan" : "OpenGL"} · ${p.content.filter((c) => c.kind === "mod").length} mods`}</span>
+        </span>
+      </button>`)
+    .join("");
+  $("profile-count").textContent = state.profiles.length;
+  const onProfiles = state.view === "profile";
+  $("empty").classList.toggle("hidden", !onProfiles || state.profiles.length > 0);
+  $("profile-view").classList.toggle("hidden", !onProfiles || !profile());
+  $("replays-view").classList.toggle("hidden", onProfiles);
+  $("replays-btn").classList.toggle("active", !onProfiles);
+  if (!onProfiles) document.querySelectorAll(".pcard.active").forEach((c) => c.classList.remove("active"));
+}
+
+function renderAccount() {
+  const active = state.accounts.find((a) => a.active);
+  const viaPrism = playVia() === "prism" && prismAccount();
+  const shown = viaPrism ? prismAccount() : active?.name;
+  $("account-name").innerHTML = shown ? esc(shown) + (viaPrism ? ' <span class="via">via Prism</span>' : "") : "Add account";
+  $("account-avatar").textContent = shown ? shown[0].toUpperCase() : "?";
+  $("account-menu").innerHTML =
+    state.accounts
+      .map((a) => `<button data-acc="${a.uuid}">${esc(a.name)} <span class="tag">${a.active ? "✓ " : ""}${a.kind === "microsoft" ? "Microsoft" : "Offline"}</span></button>`)
+      .join("") +
+    (state.accounts.length ? '<div class="sep"></div>' : "") +
+    `<button data-acc-action="microsoft">Sign in with Microsoft</button>
+     <button data-acc-action="offline">Add offline account</button>` +
+    (active ? `<div class="sep"></div><button data-acc-action="remove">Remove ${esc(active.name)}</button>` : "");
+  const pill = $("vulkan-pill");
+  pill.textContent = state.vulkan ? "Vulkan ready" : "OpenGL mode";
+  pill.title = state.vulkan ? "Your GPU supports Vulkan 1.2" : "Your GPU/driver doesn't report Vulkan 1.2";
+  pill.classList.toggle("ok", state.vulkan);
+}
+
+function renderProfile() {
+  const p = profile();
+  renderSidebar();
+  if (!p) return;
+  $("p-name").textContent = p.name;
+  const vk = usesVulkan(p);
+  const mods = p.content.filter((c) => c.kind === "mod");
+  const boosts = mods.filter((c) => c.auto && c.enabled).length;
+  const chips = [
+    `<span class="chip">MC <b>${esc(p.mc_version)}</b></span>`,
+    `<span class="chip">Fabric <b>${esc(p.loader_version)}</b></span>`,
+    `<span class="chip ${vk ? "vk" : ""}">${vk ? "⚡ Vulkan" : "OpenGL"}${p.renderer === "auto" ? " · auto" : ""}</span>`,
+    `<span class="chip"><b data-count="${mods.length}">${mods.length}</b> mods</span>`,
+    `<span class="chip ${boosts ? "" : "chip-cta"}" ${boosts ? "" : 'data-action="boost" title="Add the Mikraze boost mods"'}>🔥 <b data-count="${boosts}">${boosts}</b> boosts${boosts ? "" : " · add"}</span>`,
+    `<span class="chip"><b>${mb(p.ram_mb)}</b> RAM</span>`,
+  ];
+  const meta = $("p-meta");
+  const changed = meta.dataset.pid !== p.id;
+  meta.innerHTML = chips.map((c, i) => c.replace('class="chip', `style="--i:${i}" class="chip`)).join("");
+  if (changed) {
+    meta.dataset.pid = p.id;
+    meta.querySelectorAll("[data-count]").forEach((el) => FX.countUp(el, +el.dataset.count));
+  }
+  renderPlay(p);
+  renderContent(p);
+  renderProfileSettings(p);
+  $("log").textContent = (state.log[p.id] || ["Start the game to see its log here."]).join("\n");
+}
+
+function renderPlay(p) {
+  const running = state.running.has(p.id);
+  const busy = state.busy.has(p.id);
+  const btn = $("play-btn");
+  $("play-label").textContent = running ? "IN GAME" : busy ? "LAUNCHING" : "PLAY";
+  if (!busy) {
+    $("play-sub").textContent = running ? "Close the game to play again" : playVia() === "prism" ? `Online via Prism${p.join_server ? " → " + p.join_server : ""}` : p.join_server ? `→ ${p.join_server}` : "";
+    $("play-fill").style.width = "0";
+  }
+  btn.disabled = running || busy;
+  btn.classList.toggle("running", running);
+  btn.classList.toggle("busy", busy && !running);
+}
+
+function contentRow(c, i) {
+  const icon = c.icon_url ? `<img class="icon" src="${esc(c.icon_url)}" alt="" loading="lazy" />` : c.project_id === "mikraze:hud" ? '<div class="icon mk"><span class="mark"></span></div>' : `<div class="icon">${esc(c.title[0] || "?")}</div>`;
+  const badge = c.project_id === "mikraze:hud" ? '<span class="badge perf">⚡ Right Shift menu</span>' : c.auto ? '<span class="badge perf">🔥 Boost</span>' : c.dependency ? '<span class="badge">Library</span>' : c.project_id.startsWith("local:") ? '<span class="badge local">Imported file</span>' : "";
+  return `
+    <div class="item ${c.enabled ? "" : "off"}" style="--i:${i}">
+      ${icon}
+      <div class="info"><div class="title">${esc(c.title)}${badge}</div><div class="sub">${esc(c.version_number)} · ${esc(c.file_name)}</div></div>
+      <label class="switch" title="${c.enabled ? "Turn off" : "Turn on"}"><input type="checkbox" data-toggle="${c.project_id}" ${c.enabled ? "checked" : ""}/><span></span></label>
+      <button class="x" data-remove="${c.project_id}" title="Remove">×</button>
+    </div>`;
+}
+
+function renderBoostBanner(p) {
+  const boosts = p.content.filter((c) => c.auto && c.kind === "mod" && c.project_id !== "mikraze:hud").length;
+  const show = boosts === 0;
+  $("boost-banner").classList.toggle("hidden", !show);
+  if (show) {
+    const names = state.perfMods.map(([slug]) => slug.replace(/-/g, " ")).join(", ");
+    $("bb-sub").textContent = `Adds ${names}${usesVulkan(p) ? " + Polydium (Vulkan)" : ""}${p.mc_version === "1.21.11" ? " + the Right Shift menu" : ""}. Only versions that work with Minecraft ${p.mc_version} and your other mods are added. Your own mods stay as they are.`;
+  }
+}
+
+async function addBoosts() {
+  const p = profile();
+  if (!p || state.busy.has(p.id)) return;
+  await withBusy(p.id, async () => {
+    const res = await call("reapply_perf", { id: p.id });
+    upsertProfile(res.profile);
+    const n = res.report.installed.length;
+    if (n) FX.burstAt($("play-btn"), 100);
+    reportToast(res.report, n ? "Boosts added 🔥" : "Boosts are up to date");
+    if (!n && !res.report.skipped.length) toast("Boosts are up to date", "Nothing new to add for this version.");
+  }).catch(() => {});
+}
+
+function renderContent(p) {
+  renderBoostBanner(p);
+  const mods = p.content.filter((c) => c.kind === "mod").sort((a, b) => b.auto - a.auto || a.title.localeCompare(b.title));
+  const packs = p.content.filter((c) => c.kind === "resourcepack");
+  $("mods-list").innerHTML = mods.length ? mods.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No mods yet. Find some in Browse Modrinth.</p>';
+  $("packs-list").innerHTML = packs.length ? packs.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No resource packs yet. Find some in Browse Modrinth.</p>';
+}
+
+function renderProfileSettings(p) {
+  $("ps-name").value = p.name;
+  $("ps-ram").value = p.ram_mb;
+  FX.paintRange($("ps-ram"));
+  $("ps-ram-val").textContent = mb(p.ram_mb);
+  $("ps-renderer").value = p.renderer;
+  $("ps-server").value = p.join_server || "";
+  const hints = [];
+  if (!state.vulkan) hints.push("Your GPU/driver doesn't report Vulkan 1.2, so Auto uses OpenGL. Updating your graphics driver may fix that.");
+  if (vanillaVulkan(p.mc_version)) hints.push("This version has Vulkan built in. To force OpenGL, also set Video Settings → Graphics API in game.");
+  else hints.push("On this version Vulkan comes from the Polydium mod. Shaders (Iris) need OpenGL.");
+  $("ps-renderer-hint").textContent = hints.join(" ");
+}
+
+function setProgress(p) {
+  if (!p) { $("play-fill").style.width = "0"; if (profile()) renderPlay(profile()); return; }
+  $("play-sub").textContent = p.total > 1 ? `${p.stage} · ${Math.round((p.done / p.total) * 100)}%` : p.stage;
+  $("play-fill").style.width = p.total ? `${Math.round((p.done / p.total) * 100)}%` : "0%";
+}
+
+// ---------- browse ----------
+let searchTimer = null;
+async function runSearch(append = false) {
+  const p = profile();
+  if (!p) return;
+  if (!append) state.browse.offset = 0;
+  const kind = state.browse.kind;
+  $("browse-hint").textContent = `Showing ${kind === "mod" ? "Fabric mods" : "resource packs"} for Minecraft ${p.mc_version}.`;
+  let res;
+  try {
+    res = await call("search", { profileId: p.id, kind, query: state.browse.q, offset: state.browse.offset }, { quiet: true });
+  } catch (e) {
+    $("browse-results").innerHTML = `<p class="hint">Couldn't reach Modrinth: ${esc(e)}</p>`;
+    return;
+  }
+  state.browse.total = res.total_hits;
+  const installed = new Set(p.content.map((c) => c.project_id));
+  const html = res.hits
+    .map((h, i) => {
+      const icon = h.icon_url ? `<img class="icon" src="${esc(h.icon_url)}" alt="" loading="lazy" />` : `<div class="icon">${esc(h.title[0] || "?")}</div>`;
+      const has = installed.has(h.project_id);
+      return `
+      <div class="card" style="--i:${i}">
+        ${icon}
+        <div class="info">
+          <div class="title">${esc(h.title)}</div>
+          <div class="desc">${esc(h.description)}</div>
+          <div class="sub">by ${esc(h.author)} · ${fmtNum(h.downloads)} downloads</div>
+        </div>
+        <button class="btn small ${has ? "done" : "hot"}" data-install="${h.project_id}" ${has ? "disabled" : ""}>${has ? "✓ Installed" : "Install"}</button>
+      </div>`;
+    })
+    .join("");
+  if (append) $("browse-results").insertAdjacentHTML("beforeend", html);
+  else $("browse-results").innerHTML = html || '<p class="hint">Nothing found.</p>';
+  state.browse.offset += res.hits.length;
+  $("browse-more").classList.toggle("hidden", state.browse.offset >= state.browse.total);
+}
+
+// ---------- actions ----------
+function selectProfile(id) {
+  state.current = id;
+  state.view = "profile";
+  renderProfile();
+  if (!$("tab-browse").classList.contains("hidden")) runSearch();
+}
+
+function showTab(name) {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active"));
+  ["mods", "packs", "browse", "log", "psettings"].forEach((t) => $(`tab-${t}`).classList.toggle("hidden", t !== name));
+  if (name === "browse") { runSearch(); requestAnimationFrame(() => FX.moveGlow($("seg-glow"), document.querySelector("#browse-kind button.active"))); }
+  if (name === "log") $("log").scrollTop = $("log").scrollHeight;
+}
+
+async function withBusy(id, fn) {
+  state.busy.add(id);
+  renderProfile();
+  try {
+    return await fn();
+  } finally {
+    state.busy.delete(id);
+    setProgress(null);
+    renderProfile();
+  }
+}
+
+async function loadVersions() {
+  const sel = $("np-version");
+  sel.innerHTML = "<option>Loading…</option>";
+  try {
+    const list = await call("game_versions", { snapshots: $("np-snapshots").checked }, { quiet: true });
+    sel.innerHTML = list.map((v) => `<option>${esc(v)}</option>`).join("");
+  } catch (e) {
+    sel.innerHTML = "<option value=''>Couldn't load versions (offline?)</option>";
+  }
+}
+
+function openNewProfile() {
+  $("np-name").value = "";
+  $("np-renderer").value = "auto";
+  $("np-ram").value = state.settings.default_ram_mb;
+  $("np-ram-val").textContent = mb(state.settings.default_ram_mb);
+  FX.paintRange($("np-ram"));
+  $("np-perf").textContent = "Auto-added: " + state.perfMods.map(([slug]) => slug).join(", ") + " + Polydium when using Vulkan. Anything without a build for your version is skipped.";
+  $("dlg-new").showModal();
+  loadVersions();
+}
+
+async function createProfile() {
+  const mcVersion = $("np-version").value;
+  if (!mcVersion) return;
+  const args = { name: $("np-name").value, mcVersion, renderer: $("np-renderer").value, ramMb: Number($("np-ram").value) };
+  const tempId = "creating";
+  state.busy.add(tempId);
+  toast(`Creating ${args.name || mcVersion}…`, "Setting up Fabric and performance mods.");
+  try {
+    const res = await call("create_profile", args);
+    upsertProfile(res.profile);
+    state.current = res.profile.id;
+    state.view = "profile";
+    renderProfile();
+    requestAnimationFrame(() => FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active")));
+    FX.burstAt($("play-btn"), 90);
+    reportToast(res.report, "Profile ignited");
+  } finally {
+    state.busy.delete(tempId);
+    setProgress(null);
+  }
+}
+
+async function launch() {
+  const p = profile();
+  if (!p) return;
+  const via = playVia();
+  if (via === "direct" && !state.accounts.some((a) => a.active)) {
+    toast("Add an account first", "Top right: add an offline account, or set up Prism in Settings → Online play.", true);
+    return;
+  }
+  state.log[p.id] = [];
+  FX.burstAt($("play-btn"), 120);
+  const res = await withBusy(p.id, () => call("launch_game", { profileId: p.id }));
+  if (res?.via === "prism") toast("Starting through Prism 🔥", `Playing online as ${res.account || "your Prism account"}. The game log is in Prism.`);
+}
+
+async function startMicrosoftLogin() {
+  $("account-menu").classList.add("hidden");
+  if (!state.settings.client_id) {
+    toast("Add your Azure client ID first", "Settings → Azure client ID. See the README for how to get one.", true);
+    openSettings();
+    return;
+  }
+  const body = $("login-body");
+  body.innerHTML = "<p>Getting a code…</p>";
+  $("dlg-login").showModal();
+  try {
+    const code = await call("login_start", {}, { quiet: true });
+    body.innerHTML = `
+      <p>A Microsoft page opened in your browser. Enter this code there:</p>
+      <div class="code-box">${esc(code.user_code)}</div>
+      <p class="hint">Page didn't open? Go to <code>${esc(code.verification_uri)}</code></p>
+      <p class="hint">Waiting for you to finish signing in…</p>`;
+    state.accounts = await call("login_finish", { code }, { quiet: true });
+    renderAccount();
+    $("dlg-login").close();
+    toast("Signed in", state.accounts.find((a) => a.active)?.name || "");
+  } catch (e) {
+    body.innerHTML = `<p>Sign-in failed:</p><p class="hint">${esc(e)}</p>`;
+  }
+}
+
+function openSettings() {
+  const s = state.settings;
+  $("st-client").value = s.client_id;
+  $("st-ram").value = s.default_ram_mb;
+  $("st-ram-val").textContent = mb(s.default_ram_mb);
+  FX.paintRange($("st-ram"));
+  document.querySelectorAll('input[name="fx"]').forEach((r) => (r.checked = r.value === FX.level()));
+  document.querySelectorAll('input[name="lmode"]').forEach((r) => (r.checked = r.value === (s.launch_mode || "auto")));
+  $("st-prism").value = s.prism_exe || "";
+  renderPrismStatus();
+  document.querySelectorAll('input[name="after"]').forEach((r) => (r.checked = r.value === s.after_launch));
+  $("st-java").value = s.java_override;
+  $("st-jvm").value = s.extra_jvm_args;
+  $("dlg-settings").showModal();
+}
+
+async function saveSettings() {
+  const settings = {
+    client_id: $("st-client").value.trim(),
+    default_ram_mb: Number($("st-ram").value),
+    after_launch: document.querySelector('input[name="after"]:checked')?.value || "hide",
+    java_override: $("st-java").value.trim(),
+    extra_jvm_args: $("st-jvm").value.trim(),
+    launch_mode: document.querySelector('input[name="lmode"]:checked')?.value || "auto",
+    prism_exe: $("st-prism").value.trim(),
+    prism_account: $("st-prism-acc").value,
+  };
+  FX.setLevel(document.querySelector('input[name="fx"]:checked')?.value || "full");
+  await call("save_settings", { settings });
+  state.settings = settings;
+  state.prism = await call("prism_status", { exe: null }, { quiet: true }).catch(() => state.prism);
+  renderAccount();
+  if (profile()) renderPlay(profile());
+  toast("Settings saved");
+}
+
+// ---------- self-update ----------
+async function checkForUpdate(manual = false) {
+  let info;
+  try {
+    info = await call("check_update", {}, { quiet: true });
+  } catch (e) {
+    if (manual) $("st-update-status").textContent = "· couldn't check (offline?)";
+    return;
+  }
+  if (!info.configured) {
+    if (manual) $("st-update-status").textContent = "· in-app updates aren't set up for this build";
+    return;
+  }
+  if (info.available) {
+    $("ub-text").innerHTML = `Mikraze <b>v${esc(info.version)}</b> is out`;
+    $("update-bar").classList.remove("hidden");
+    $("update-bar").title = info.notes || "";
+    if (manual) $("st-update-status").textContent = `· v${info.version} available`;
+  } else if (manual) {
+    $("st-update-status").textContent = "· you're on the latest version ✓";
+  }
+}
+
+async function installUpdate() {
+  const btn = $("ub-btn");
+  btn.disabled = true;
+  btn.textContent = "Downloading…";
+  $("ub-progress").classList.remove("hidden");
+  try {
+    await call("install_update", {}, { quiet: true });
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Try again";
+    $("ub-progress").classList.add("hidden");
+    toast("Update failed", String(e), true);
+  }
+}
+
+// ---------- prism ----------
+function renderPrismStatus() {
+  const p = state.prism;
+  const box = $("prism-status");
+  if (!p) {
+    box.className = "prism-status warn";
+    box.innerHTML = `<b>Prism Launcher not found.</b> Install it from <code>prismlauncher.org</code>, log in once with your Microsoft account, then come back. Installed somewhere unusual? Use Browse below.`;
+  } else if (!p.accounts.length) {
+    box.className = "prism-status warn";
+    box.innerHTML = `<b>Prism found, but no account yet.</b> Open Prism → Accounts → Add Microsoft, then reopen Settings.`;
+  } else {
+    box.className = "prism-status ok";
+    box.innerHTML = `<b>Prism ready 🔥</b> Logged in as ${p.accounts.map(esc).join(", ")}. Mikraze profiles show up in Prism's "Mikraze" group; edit them here, not there.`;
+  }
+  const sel = $("st-prism-acc");
+  const pick = prismAccount();
+  sel.innerHTML = p && p.accounts.length ? p.accounts.map((a) => `<option ${a === pick ? "selected" : ""}>${esc(a)}</option>`).join("") : "<option value=''>-</option>";
+  sel.disabled = !(p && p.accounts.length);
+}
+
+// ---------- replays ----------
+const fmtDur = (s) => (s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+const fmtSize = (b) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.max(0.1, b / (1 << 20)).toFixed(1)} MB`);
+const fmtDate = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
+
+function openReplays() {
+  state.view = "replays";
+  renderSidebar();
+  requestAnimationFrame(() => FX.moveGlow($("rp-glow"), document.querySelector("#rp-kind button.active")));
+  loadReplays();
+}
+
+async function loadReplays() {
+  $("rp-count").textContent = "Looking for recordings…";
+  $("rp-grid").innerHTML = Array.from({ length: 6 }, (_, i) => `<div class="rcard" style="--i:${i}"><div class="thumb loading"><div class="thumb-ph"><span>🎬</span></div></div><div class="rinfo"><div class="rname">&nbsp;</div><div class="rsub">&nbsp;</div></div></div>`).join("");
+  try {
+    state.replays = await call("list_replays", { includeExternal: $("rp-external").checked }, { quiet: true });
+  } catch (e) {
+    $("rp-grid").innerHTML = `<div class="rp-empty">Couldn't read replays: ${esc(e)}</div>`;
+    return;
+  }
+  const sources = [...new Set(state.replays.map((r) => r.source))];
+  const sel = $("rp-source");
+  if (!sources.includes(state.rp.source)) state.rp.source = "";
+  sel.innerHTML = `<option value="">Everywhere</option>` + sources.map((x) => `<option ${x === state.rp.source ? "selected" : ""}>${esc(x)}</option>`).join("");
+  const n = state.replays.length;
+  $("replay-count").textContent = n;
+  $("replay-count").classList.toggle("hidden", !n);
+  renderReplays();
+}
+
+function renderReplays() {
+  const q = state.rp.q.trim().toLowerCase();
+  const list = state.replays.filter(
+    (r) =>
+      (state.rp.kind === "all" || r.kind === state.rp.kind) &&
+      (!state.rp.source || r.source === state.rp.source) &&
+      (!q || `${r.name} ${r.world || ""} ${r.file_name}`.toLowerCase().includes(q)),
+  );
+  const fb = state.replays.filter((r) => r.kind === "flashback").length;
+  $("rp-count").textContent = `${state.replays.length} recordings · ${fb} Flashback · ${state.replays.length - fb} ReplayMod`;
+  if (!list.length) {
+    $("rp-grid").innerHTML = `<div class="rp-empty"><span class="big">🎬</span>${state.replays.length ? "No replays match that." : "No replays yet. Record some with Flashback or ReplayMod and they'll show up here."}</div>`;
+    return;
+  }
+  $("rp-grid").innerHTML = list
+    .map((r, i) => {
+      const sub = [r.source, r.world].filter(Boolean).map(esc).join(" · ");
+      const sub2 = [fmtDate(r.modified), fmtSize(r.size), r.mc_version].filter(Boolean).map(esc).join(" · ");
+      return `
+      <div class="rcard" style="--i:${i}" data-path="${esc(r.path)}">
+        <div class="thumb loading">
+          <div class="thumb-ph"><span>🎬</span></div>
+          <img alt="" />
+          <span class="kind ${r.kind}">${r.kind === "flashback" ? "Flashback" : "ReplayMod"}</span>
+          ${r.duration_secs != null ? `<span class="dur">${fmtDur(r.duration_secs)}</span>` : ""}
+          <span class="play-ico">▶</span>
+          <div class="thumb-actions">
+            <button data-reveal title="Show in folder">📂</button>
+            ${r.profile_id ? '<button data-delete class="del" title="Delete">🗑</button>' : ""}
+          </div>
+        </div>
+        <div class="rinfo">
+          <div class="rname" title="${esc(r.file_name)}">${esc(r.name)}</div>
+          <div class="rsub">${sub}</div>
+          <div class="rsub2">${sub2}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+  loadThumbs();
+}
+
+// Thumbnails load as cards scroll into view, 4 at a time.
+let thumbObserver = null;
+const thumbQueue = [];
+let thumbActive = 0;
+function loadThumbs() {
+  thumbObserver?.disconnect();
+  thumbObserver = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        thumbObserver.unobserve(e.target);
+        thumbQueue.push(e.target);
+      }
+      pumpThumbs();
+    },
+    { root: $("replays-view"), rootMargin: "300px" },
+  );
+  document.querySelectorAll("#rp-grid .rcard[data-path]").forEach((c) => thumbObserver.observe(c));
+}
+function pumpThumbs() {
+  while (thumbActive < 4 && thumbQueue.length) {
+    const card = thumbQueue.shift();
+    thumbActive++;
+    call("replay_thumb", { path: card.dataset.path }, { quiet: true })
+      .then((url) => {
+        const box = card.querySelector(".thumb");
+        box.classList.remove("loading");
+        if (!url) return;
+        const img = box.querySelector("img");
+        img.onload = () => img.classList.add("ready");
+        img.src = url;
+      })
+      .catch(() => card.querySelector(".thumb")?.classList.remove("loading"))
+      .finally(() => {
+        thumbActive--;
+        pumpThumbs();
+      });
+  }
+}
+
+// ---------- replay viewer ----------
+let viewing = null;
+function openReplayDialog(r, thumbUrl) {
+  viewing = r;
+  const isFb = r.kind === "flashback";
+  $("rv-name").textContent = r.name;
+  $("rv-source").textContent = r.source;
+  $("rv-kind").className = `kind ${r.kind}`;
+  $("rv-kind").textContent = isFb ? "Flashback" : "ReplayMod";
+  $("rv-dur").textContent = r.duration_secs != null ? fmtDur(r.duration_secs) : "";
+  $("rv-dur").classList.toggle("hidden", r.duration_secs == null);
+  const rows = [
+    ["World / server", r.world],
+    ["Minecraft", r.mc_version],
+    ["Length", r.duration_secs != null ? fmtDur(r.duration_secs) : null],
+    ["Recorded", fmtDate(r.modified)],
+    ["Size", fmtSize(r.size)],
+    ["File", r.file_name],
+  ].filter(([, v]) => v);
+  $("rv-grid").innerHTML = rows.map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join("");
+  $("rv-open").textContent = `🎬 Open in ${isFb ? "Flashback" : "ReplayMod"} editor`;
+  $("rv-open").disabled = false;
+  $("rv-delete").classList.toggle("hidden", !r.profile_id);
+  $("rv-status").classList.add("hidden");
+  $("rv-note").textContent = `${isFb ? "Flashback" : "ReplayMod"}'s editor runs inside Minecraft. Mikraze starts the game and opens this replay straight in the editor: no menus to click through.`;
+  const img = $("rv-img");
+  img.classList.remove("ready");
+  img.removeAttribute("src");
+  const show = (url) => { if (!url || viewing !== r) return; img.onload = () => img.classList.add("ready"); img.src = url; };
+  if (thumbUrl) show(thumbUrl);
+  else call("replay_thumb", { path: r.path }, { quiet: true }).then(show).catch(() => {});
+  $("dlg-replay").showModal();
+}
+
+function replayStatus(text) {
+  $("rv-status").classList.toggle("hidden", !text);
+  $("rv-status-text").textContent = text || "";
+}
+
+async function openInEditor() {
+  const r = viewing;
+  if (!r) return;
+  const modName = r.kind === "flashback" ? "Flashback" : "ReplayMod";
+  $("rv-open").disabled = true;
+  replayStatus("Getting the right profile ready…");
+  let prep;
+  try {
+    prep = await call("prepare_replay", { path: r.path }, { quiet: true });
+  } catch (e) {
+    replayStatus(null);
+    $("rv-open").disabled = false;
+    toast("Can't open this replay yet", String(e), true);
+    return;
+  }
+  if (prep.installed_mod) toast(`Added ${prep.installed_mod} to ${prep.profile_name}`, "It's needed to edit replays.");
+  replayStatus(`Starting Minecraft (${prep.profile_name})…`);
+  state.current = prep.profile_id;
+  const res = await withBusy(prep.profile_id, () => call("launch_game", { profileId: prep.profile_id }, { quiet: true })).catch((e) => {
+    replayStatus(null);
+    $("rv-open").disabled = false;
+    toast("Couldn't start the game", String(e), true);
+    return null;
+  });
+  if (!res) return;
+  $("dlg-replay").close();
+  FX.burst(window.innerWidth / 2, window.innerHeight / 2, 110);
+  toast(
+    prep.auto_open ? `Opening "${r.name}" 🎬` : "Game starting",
+    prep.auto_open ? `It loads straight into the ${modName} editor once Minecraft has started.` : `This version can't auto-open replays yet: open ${modName}'s replay list on the title screen and pick "${r.name}".`,
+  );
+}
+
+// ---------- import ----------
+let importSources = [];
+async function openImport() {
+  $("imp-step1").classList.remove("hidden");
+  $("imp-step2").classList.add("hidden");
+  $("imp-status").textContent = "Scanning your PC for Minecraft launchers…";
+  $("imp-list").innerHTML = "";
+  $("imp-go").disabled = true;
+  $("dlg-import").showModal();
+  if (!state.versions) state.versions = await call("game_versions", { snapshots: false }, { quiet: true }).catch(() => []);
+  try {
+    importSources = await call("scan_imports", {}, { quiet: true });
+  } catch (e) {
+    importSources = [];
+  }
+  renderImportList();
+}
+
+function renderImportList() {
+  const n = importSources.length;
+  $("imp-status").textContent = n
+    ? `Found ${n} instance${n === 1 ? "" : "s"}. Tick the ones to bring over.`
+    : "Nothing found automatically. Use Browse folder to pick a launcher or instance folder.";
+  const versions = state.versions || [];
+  $("imp-list").innerHTML = importSources
+    .map((s, i) => {
+      const c = s.counts;
+      const chips = [
+        c.has_settings && "⚙ settings",
+        c.mods && `${c.mods} mods`,
+        c.resourcepacks && `${c.resourcepacks} packs`,
+        c.shaderpacks && `${c.shaderpacks} shaders`,
+        c.worlds && `${c.worlds} worlds`,
+        c.replays && `🎬 ${c.replays} replays`,
+        c.screenshots && `${c.screenshots} screenshots`,
+      ].filter(Boolean);
+      const known = s.mc_version && versions.includes(s.mc_version);
+      const pick = known ? s.mc_version : versions[0] || "";
+      const opts = versions.map((v) => `<option ${v === pick ? "selected" : ""}>${esc(v)}</option>`).join("");
+      const warn = !s.mc_version
+        ? "Version not detected: pick it"
+        : !known
+          ? `${esc(s.mc_version)} isn't supported by Fabric: pick another`
+          : s.loader && !["fabric", "quilt"].includes(s.loader)
+            ? `Was ${esc(s.loader)}: mods are re-downloaded as Fabric versions where they exist`
+            : "";
+      return `
+      <label class="imp-row" style="--i:${i}" data-id="${s.id}">
+        <input type="checkbox" data-pick="${s.id}" />
+        <div>
+          <div class="imp-launcher">${esc(s.launcher)}</div>
+          <div class="imp-name">${esc(s.name)}</div>
+          <div class="imp-chips">${chips.map((x) => `<span>${x}</span>`).join("") || "<span>empty</span>"}</div>
+          ${warn ? `<div class="imp-warn">${warn}</div>` : ""}
+        </div>
+        <select data-ver="${s.id}">${opts}</select>
+      </label>`;
+    })
+    .join("");
+  updateImportButton();
+}
+
+function updateImportButton() {
+  const picked = document.querySelectorAll("[data-pick]:checked").length;
+  $("imp-go").disabled = !picked;
+  $("imp-go").textContent = picked ? `Import ${picked} 🔥` : "Import";
+  document.querySelectorAll(".imp-row").forEach((r) => r.classList.toggle("on", r.querySelector("[data-pick]").checked));
+}
+
+async function runImports() {
+  const picks = [...document.querySelectorAll("[data-pick]:checked")].map((c) => importSources.find((s) => s.id === c.dataset.pick));
+  const flags = {};
+  document.querySelectorAll("[data-opt]").forEach((c) => (flags[c.dataset.opt] = c.checked));
+  const versions = {};
+  document.querySelectorAll("[data-ver]").forEach((sel) => (versions[sel.dataset.ver] = sel.value));
+  $("imp-step1").classList.add("hidden");
+  $("imp-step2").classList.remove("hidden");
+  $("imp-done").disabled = true;
+  $("imp-progress").innerHTML = picks
+    .map((s, i) => `
+      <div class="imp-prog" id="ip-${s.id}" style="--i:${i}">
+        <div class="top"><b>${esc(s.name)}</b><span class="stage">Waiting…</span></div>
+        <div class="bar"><div></div></div>
+        <div class="imp-result"></div>
+      </div>`)
+    .join("");
+  let ok = 0;
+  for (const s of picks) {
+    const row = $(`ip-${s.id}`);
+    row.querySelector(".stage").textContent = "Starting…";
+    try {
+      const res = await call(
+        "run_import",
+        {
+          sourceId: s.id,
+          options: { ...flags, name: s.name, mc_version: versions[s.id], renderer: "auto", ram_mb: s.ram_mb || state.settings.default_ram_mb },
+        },
+        { quiet: true },
+      );
+      ok++;
+      upsertProfile(res.profile);
+      const r = res.report;
+      const parts = [
+        `${r.copied_files} files copied`,
+        r.mods_matched.length && `${r.mods_matched.length} mods matched`,
+        r.local_files.length && `${r.local_files.length} kept as files`,
+        r.boosts.installed.length && `${r.boosts.installed.length} boosts`,
+        r.skipped.length && `skipped: ${r.skipped.map((k) => k.name).join(", ")}`,
+      ].filter(Boolean);
+      row.classList.add("done");
+      row.querySelector(".stage").textContent = "✓ Done";
+      row.querySelector(".bar > div").style.width = "100%";
+      row.querySelector(".imp-result").textContent = parts.join(" · ");
+      FX.burstAt(row, 40);
+    } catch (e) {
+      row.classList.add("fail");
+      row.querySelector(".stage").textContent = "Failed";
+      row.querySelector(".imp-result").textContent = String(e);
+    }
+  }
+  $("imp-done").disabled = false;
+  renderSidebar();
+  if (ok) toast(`Imported ${ok} profile${ok === 1 ? "" : "s"}`, "They're in your profile list now.");
+}
+
+// ---------- events ----------
+function wire() {
+  // replays
+  $("replays-btn").onclick = openReplays;
+  $("rp-refresh").onclick = loadReplays;
+  $("rp-external").onchange = loadReplays;
+  $("rp-source").onchange = (e) => { state.rp.source = e.target.value; renderReplays(); };
+  $("rp-q").addEventListener("input", (e) => { state.rp.q = e.target.value; renderReplays(); });
+  $("rp-kind").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-kind]");
+    if (!b) return;
+    state.rp.kind = b.dataset.kind;
+    document.querySelectorAll("#rp-kind button").forEach((x) => x.classList.toggle("active", x === b));
+    FX.moveGlow($("rp-glow"), b);
+    renderReplays();
+  });
+  $("rp-grid").addEventListener("click", async (e) => {
+    const card = e.target.closest(".rcard[data-path]");
+    if (!card) return;
+    const path = card.dataset.path;
+    if (e.target.closest("[data-reveal]")) return call("reveal_replay", { path }).catch(() => {});
+    if (e.target.closest("[data-delete]")) {
+      const r = state.replays.find((x) => x.path === path);
+      if (!confirm(`Delete the replay "${r?.name}"? This can't be undone.`)) return;
+      await call("delete_replay", { path });
+      state.replays = state.replays.filter((x) => x.path !== path);
+      renderReplays();
+      toast("Replay deleted");
+      return;
+    }
+    const r = state.replays.find((x) => x.path === path);
+    if (r) openReplayDialog(r, card.querySelector(".thumb img.ready")?.src);
+  });
+
+  // replay viewer
+  $("rv-close").onclick = () => $("dlg-replay").close();
+  $("rv-folder").onclick = () => viewing && call("reveal_replay", { path: viewing.path }).catch(() => {});
+  $("rv-delete").onclick = async () => {
+    if (!viewing || !confirm(`Delete the replay "${viewing.name}"? This can't be undone.`)) return;
+    await call("delete_replay", { path: viewing.path });
+    state.replays = state.replays.filter((x) => x.path !== viewing.path);
+    $("dlg-replay").close();
+    renderReplays();
+    toast("Replay deleted");
+  };
+  $("rv-open").onclick = () => openInEditor().catch(() => {});
+
+  // updates
+  $("ub-btn").onclick = installUpdate;
+  $("st-check-update").onclick = () => { $("st-update-status").textContent = "· checking…"; checkForUpdate(true); };
+  listen("update-progress", (e) => {
+    const { downloaded, total, done } = e.payload;
+    if (done) { $("ub-btn").textContent = "Restarting…"; $("ub-fill").style.width = "100%"; return; }
+    if (total) $("ub-fill").style.width = `${Math.round((downloaded / total) * 100)}%`;
+    $("ub-btn").textContent = total ? `${Math.round((downloaded / total) * 100)}%` : `${(downloaded / 1048576).toFixed(1)} MB`;
+  });
+
+  // prism
+  $("st-prism-browse").onclick = async () => {
+    const path = await call("pick_prism_exe", {}).catch(() => null);
+    if (!path) return;
+    $("st-prism").value = path;
+    state.prism = await call("prism_status", { exe: path }, { quiet: true }).catch(() => null);
+    renderPrismStatus();
+  };
+
+  // import
+  $("import-btn").onclick = () => openImport().catch(() => {});
+  $("imp-cancel").onclick = () => $("dlg-import").close();
+  $("imp-done").onclick = () => $("dlg-import").close();
+  $("imp-list").addEventListener("change", updateImportButton);
+  $("imp-go").onclick = () => runImports().catch(() => {});
+  $("imp-browse").onclick = async () => {
+    try {
+      const found = await call("scan_import_folder", {});
+      for (const s of found) if (!importSources.some((x) => x.id === s.id)) importSources.unshift(s);
+      renderImportList();
+      found.forEach((s) => { const c = document.querySelector(`[data-pick="${s.id}"]`); if (c) c.checked = true; });
+      updateImportButton();
+    } catch {}
+  };
+
+  $("win-min").onclick = () => appWindow.minimize();
+  $("win-max").onclick = () => appWindow.toggleMaximize();
+  $("win-close").onclick = () => appWindow.close();
+  window.addEventListener("resize", () => {
+    FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active"));
+    FX.moveGlow($("seg-glow"), document.querySelector("#browse-kind button.active"));
+  });
+  $("profile-list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-id]");
+    if (b) selectProfile(b.dataset.id);
+  });
+  $("new-profile-btn").onclick = openNewProfile;
+  document.querySelector('[data-action="new-profile"]').onclick = openNewProfile;
+  $("np-snapshots").onchange = loadVersions;
+  $("np-ram").oninput = (e) => ($("np-ram-val").textContent = mb(+e.target.value));
+  $("np-create").onclick = (e) => {
+    e.preventDefault();
+    $("dlg-new").close();
+    createProfile().catch(() => {});
+  };
+
+  $("settings-btn").onclick = openSettings;
+  $("st-ram").oninput = (e) => ($("st-ram-val").textContent = mb(+e.target.value));
+  $("st-save").onclick = (e) => {
+    e.preventDefault();
+    $("dlg-settings").close();
+    saveSettings().catch(() => {});
+  };
+
+  $("account-btn").onclick = (e) => {
+    e.stopPropagation();
+    $("account-menu").classList.toggle("hidden");
+  };
+  document.addEventListener("click", () => $("account-menu").classList.add("hidden"));
+  $("account-menu").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const acc = e.target.closest("[data-acc]");
+    const act = e.target.closest("[data-acc-action]");
+    if (acc) {
+      state.accounts = await call("set_active_account", { uuid: acc.dataset.acc });
+      renderAccount();
+      $("account-menu").classList.add("hidden");
+    } else if (act?.dataset.accAction === "microsoft") {
+      startMicrosoftLogin();
+    } else if (act?.dataset.accAction === "offline") {
+      $("account-menu").classList.add("hidden");
+      $("off-name").value = "";
+      $("dlg-offline").showModal();
+    } else if (act?.dataset.accAction === "remove") {
+      const active = state.accounts.find((a) => a.active);
+      state.accounts = await call("remove_account", { uuid: active.uuid });
+      renderAccount();
+      $("account-menu").classList.add("hidden");
+    }
+  });
+  $("off-add").onclick = async (e) => {
+    e.preventDefault();
+    try {
+      state.accounts = await call("add_offline", { name: $("off-name").value });
+      renderAccount();
+      $("dlg-offline").close();
+    } catch {}
+  };
+
+  $("tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (b) showTab(b.dataset.tab);
+  });
+  $("play-btn").onclick = () => launch().catch(() => {});
+
+  const contentClick = async (e) => {
+    const p = profile();
+    const rm = e.target.closest("[data-remove]");
+    if (rm) {
+      const c = p.content.find((x) => x.project_id === rm.dataset.remove);
+      if (!confirm(`Remove ${c?.title}?`)) return;
+      upsertProfile(await call("remove_content", { profileId: p.id, projectId: rm.dataset.remove }));
+      renderProfile();
+    }
+  };
+  const contentChange = async (e) => {
+    const t = e.target.closest("[data-toggle]");
+    if (!t) return;
+    const p = profile();
+    upsertProfile(await call("set_enabled", { profileId: p.id, projectId: t.dataset.toggle, enabled: t.checked }));
+    renderProfile();
+  };
+  for (const id of ["mods-list", "packs-list"]) {
+    $(id).addEventListener("click", contentClick);
+    $(id).addEventListener("change", contentChange);
+  }
+  $("recheck-btn").onclick = addBoosts;
+  $("bb-btn").onclick = addBoosts;
+  $("p-meta").addEventListener("click", (e) => {
+    if (e.target.closest('[data-action="boost"]')) { showTab("mods"); addBoosts(); }
+  });
+
+  $("browse-kind").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-kind]");
+    if (!b) return;
+    state.browse.kind = b.dataset.kind;
+    document.querySelectorAll("#browse-kind button").forEach((x) => x.classList.toggle("active", x === b));
+    FX.moveGlow($("seg-glow"), b);
+    runSearch();
+  });
+  $("browse-q").addEventListener("input", (e) => {
+    state.browse.q = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(), 300);
+  });
+  $("browse-more").onclick = () => runSearch(true);
+  $("browse-results").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-install]");
+    if (!b) return;
+    const p = profile();
+    b.disabled = true;
+    b.textContent = "Installing…";
+    try {
+      const res = await call("install", { profileId: p.id, projectId: b.dataset.install, kind: state.browse.kind });
+      upsertProfile(res.profile);
+      b.textContent = "✓ Installed";
+      b.classList.remove("hot");
+      b.classList.add("done");
+      FX.burstAt(b, 40);
+      renderProfile();
+      reportToast(res.report, "Installed");
+    } catch {
+      b.disabled = false;
+      b.textContent = "Install";
+    }
+  });
+
+  $("ps-ram").oninput = (e) => ($("ps-ram-val").textContent = mb(+e.target.value));
+  $("ps-save").onclick = () => {
+    const p = profile();
+    const renderer = $("ps-renderer").value;
+    withBusy(p.id, async () => {
+      const res = await call("update_profile", {
+        id: p.id,
+        name: $("ps-name").value,
+        ramMb: Number($("ps-ram").value),
+        renderer: renderer !== p.renderer ? renderer : null,
+        joinServer: $("ps-server").value,
+      });
+      upsertProfile(res.profile);
+      toast("Profile saved");
+      reportToast(res.report, "Renderer updated");
+    }).catch(() => {});
+  };
+  $("ps-folder").onclick = () => call("open_folder", { profileId: state.current, sub: null }).catch(() => {});
+  $("folder-btn").onclick = (e) => {
+    e.stopPropagation();
+    $("folder-menu").classList.toggle("hidden");
+  };
+  document.addEventListener("click", () => $("folder-menu").classList.add("hidden"));
+  $("folder-menu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const b = e.target.closest("[data-sub]");
+    if (!b) return;
+    $("folder-menu").classList.add("hidden");
+    call("open_folder", { profileId: state.current, sub: b.dataset.sub || null }).catch(() => {});
+  });
+  $("ps-delete").onclick = async () => {
+    const p = profile();
+    if (!confirm(`Delete "${p.name}"? Its mods, settings and worlds will be deleted too.`)) return;
+    await call("delete_profile", { id: p.id });
+    state.profiles = state.profiles.filter((x) => x.id !== p.id);
+    state.current = state.profiles[0]?.id || null;
+    renderProfile();
+    renderSidebar();
+  };
+
+  listen("progress", (e) => {
+    const pid = e.payload.profile_id;
+    if (pid.startsWith("import:")) {
+      const row = $(`ip-${pid.slice(7)}`);
+      const p = e.payload.progress;
+      if (row) {
+        row.querySelector(".stage").textContent = p.total > 1 ? `${p.stage} · ${p.done}/${p.total}` : p.stage;
+        row.querySelector(".bar > div").style.width = p.total ? `${Math.round((p.done / p.total) * 100)}%` : "8%";
+      }
+      return;
+    }
+    if (viewing && $("dlg-replay").open && !$("rv-status").classList.contains("hidden")) {
+      const p = e.payload.progress;
+      $("rv-status-text").textContent = p.total > 1 ? `${p.stage} · ${Math.round((p.done / p.total) * 100)}%` : p.stage;
+    }
+    if (e.payload.profile_id === state.current || state.busy.has("creating")) setProgress(e.payload.progress);
+  });
+  listen("game-log", (e) => {
+    const { profile_id, line } = e.payload;
+    const lines = (state.log[profile_id] ||= []);
+    lines.push(line);
+    if (lines.length > 3000) lines.splice(0, lines.length - 3000);
+    if (profile_id === state.current && !$("tab-log").classList.contains("hidden")) {
+      const el = $("log");
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+      el.textContent += (el.textContent ? "\n" : "") + line;
+      if (atBottom) el.scrollTop = el.scrollHeight;
+    }
+  });
+  listen("game-state", (e) => {
+    const { profile_id, running, exit_code } = e.payload;
+    if (running) state.running.add(profile_id);
+    else {
+      state.running.delete(profile_id);
+      if (exit_code && exit_code !== 0) toast("The game crashed", `Exit code ${exit_code}. Check the Game log tab.`, true);
+    }
+    setProgress(null);
+    renderProfile();
+  });
+}
+
+// ---------- start ----------
+(async function init() {
+  wire();
+  const b = await call("bootstrap");
+  state.profiles = b.profiles;
+  state.accounts = b.accounts;
+  state.settings = b.settings;
+  state.vulkan = b.vulkan;
+  state.perfMods = b.perf_mods;
+  state.prism = b.prism;
+  $("st-dir").textContent = b.data_dir;
+  $("st-version").textContent = "v" + b.version;
+  state.current = state.profiles[0]?.id || null;
+  renderAccount();
+  renderProfile();
+  renderSidebar();
+  FX.hideSplash();
+  setTimeout(() => checkForUpdate(false), 2500);
+  document.fonts.ready.then(() => FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active")));
+})();

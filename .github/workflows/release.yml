@@ -1,0 +1,81 @@
+# Builds Mikraze on GitHub and publishes it as a Release whenever you push a new version.
+# Installed copies of Mikraze see the new Release and offer "Update now".
+name: Release
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Is this a new version?
+        id: v
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          $tag = git ls-remote --tags origin "refs/tags/v$v"
+          if ($tag) { "new=false" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released, nothing to do." }
+          else { "new=true" >> $env:GITHUB_OUTPUT; Write-Host "Releasing v$v" }
+
+      - name: Set up in-app updates
+        if: steps.v.outputs.new == 'true'
+        shell: pwsh
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUBKEY: ${{ vars.MIKRAZE_UPDATER_PUBKEY }}
+        run: |
+          if (-not $env:KEY) { Write-Error "The TAURI_SIGNING_PRIVATE_KEY secret is missing. Run setup-updates.bat (see README)."; exit 1 }
+          if (-not $env:PUBKEY) { Write-Error "The MIKRAZE_UPDATER_PUBKEY variable is missing. Run setup-updates.bat (see README)."; exit 1 }
+          # Where installed copies look for updates: this repository's latest release.
+          $conf = @{ plugins = @{ updater = @{
+            pubkey = $env:PUBKEY.Trim()
+            endpoints = @("https://github.com/${{ github.repository }}/releases/latest/download/latest.json")
+          } } } | ConvertTo-Json -Depth 6
+          [IO.File]::WriteAllText("src-tauri/tauri.windows.conf.json", $conf, (New-Object Text.UTF8Encoding $false))
+          Write-Host "Updates will come from github.com/${{ github.repository }}"
+
+      - uses: actions/setup-node@v4
+        if: steps.v.outputs.new == 'true'
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.v.outputs.new == 'true'
+
+      - uses: swatinem/rust-cache@v2
+        if: steps.v.outputs.new == 'true'
+        with:
+          workspaces: ". -> target"
+
+      - name: Install build tools
+        if: steps.v.outputs.new == 'true'
+        run: npm install
+
+      - name: Build and publish
+        if: steps.v.outputs.new == 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v${{ steps.v.outputs.version }}
+          releaseName: Mikraze v${{ steps.v.outputs.version }}
+          releaseBody: |
+            **New to Mikraze?** Download the `Mikraze_${{ steps.v.outputs.version }}_x64-setup.exe` file below and run it.
+            **Already have Mikraze?** It updates itself: click **Update now** at the top of the launcher.
+          releaseDraft: false
+          prerelease: false
+          args: --config src-tauri/tauri.ci.json
+          updaterJsonPreferNsis: true

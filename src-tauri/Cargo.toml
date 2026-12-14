@@ -1,0 +1,18 @@
+[package]
+name = "mikraze"
+version = "0.5.0"
+description = "A lean Minecraft launcher: Fabric, performance mods and Vulkan by default."
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+mikraze-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "io-util", "process", "time"] }

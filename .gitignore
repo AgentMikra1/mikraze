@@ -1,0 +1,7 @@
+target/
+node_modules/
+src-tauri/gen/
+hud-mod/build/
+hud-mod/run/
+hud-mod/.gradle/
+src-tauri/tauri.windows.conf.json

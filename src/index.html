@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mikraze</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Animated background -->
+  <div class="bg" aria-hidden="true">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+    <div class="grid-floor"></div>
+    <canvas id="embers"></canvas>
+    <div class="vignette"></div>
+  </div>
+
+  <!-- Boot splash -->
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-mark"><div class="flame-m"></div></div>
+    <div class="splash-word" data-text="MIKRAZE">MIKRAZE</div>
+    <div class="splash-line"></div>
+  </div>
+
+  <!-- Custom title bar -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="wordmark" data-tauri-drag-region>
+      <span class="mark"></span>
+      <span class="word" data-tauri-drag-region>MIKRAZE</span>
+    </div>
+    <div id="update-bar" class="update-bar hidden">
+      <span class="ub-icon">⬆</span>
+      <span id="ub-text"></span>
+      <span class="ub-progress hidden" id="ub-progress"><span id="ub-fill"></span></span>
+      <button id="ub-btn" class="btn hot small">Update now</button>
+    </div>
+    <div class="title-right">
+      <div id="vulkan-pill" class="pill"></div>
+      <div class="account" id="account-area">
+        <button id="account-btn" class="account-btn">
+          <span class="avatar" id="account-avatar">?</span>
+          <span id="account-name">Add account</span>
+          <span class="caret">▾</span>
+        </button>
+        <div id="account-menu" class="menu hidden"></div>
+      </div>
+      <div class="winctl">
+        <button id="win-min" title="Minimize"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+        <button id="win-max" title="Maximize"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+        <button id="win-close" class="close" title="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-head">
+        <span>Profiles</span>
+        <span id="profile-count" class="count">0</span>
+      </div>
+      <nav id="profile-list" class="profile-list"></nav>
+      <button id="new-profile-btn" class="new-card"><span class="plus">+</span> New profile</button>
+      <div class="rail-nav">
+        <button id="replays-btn" class="nav-btn"><span class="nav-ico">🎬</span> Replays <span id="replay-count" class="count hidden">0</span></button>
+        <button id="import-btn" class="nav-btn"><span class="nav-ico">⇪</span> Import</button>
+      </div>
+      <button id="settings-btn" class="rail-settings"><span class="gear">⚙</span> Settings</button>
+    </aside>
+
+    <main class="main">
+      <section id="empty" class="empty hidden">
+        <div class="empty-glow"></div>
+        <h1 class="hot-text">IGNITE YOUR FIRST PROFILE</h1>
+        <p>Pick a Minecraft version. Fabric, performance mods and Vulkan get set up for you.</p>
+        <button class="btn hot big" data-action="new-profile">+ New profile</button>
+      </section>
+
+      <section id="profile-view" class="hidden">
+        <div class="hero">
+          <div class="hero-bg"></div>
+          <div class="hero-left">
+            <div class="eyebrow">Profile</div>
+            <h1 id="p-name" class="hero-name"></h1>
+            <div id="p-meta" class="chips"></div>
+          </div>
+          <div class="folder-wrap">
+            <button id="folder-btn" class="folder-btn" title="Open this profile's files">📁</button>
+            <div id="folder-menu" class="menu folder-menu hidden">
+              <button data-sub="">📂 Profile folder <span class="tag">everything</span></button>
+              <div class="sep"></div>
+              <button data-sub="mods">🧩 Mods</button>
+              <button data-sub="resourcepacks">🎨 Resource packs</button>
+              <button data-sub="shaderpacks">✨ Shader packs</button>
+              <button data-sub="saves">🌍 Worlds</button>
+              <button data-sub="screenshots">📸 Screenshots</button>
+              <button data-sub="flashback">🎬 Flashback replays</button>
+              <button data-sub="replay_recordings">🎞 ReplayMod replays</button>
+              <button data-sub="config">⚙ Mod configs</button>
+              <button data-sub="logs">📜 Logs</button>
+              <button data-sub="crash-reports">💥 Crash reports</button>
+            </div>
+          </div>
+          <div class="play-wrap">
+            <button id="play-btn" class="play">
+              <span class="play-fill" id="play-fill"></span>
+              <span class="play-shine"></span>
+              <span class="play-label" id="play-label">PLAY</span>
+              <span class="play-sub" id="play-sub"></span>
+            </button>
+          </div>
+        </div>
+
+        <nav class="tabs" id="tabs">
+          <span class="tab-glow" id="tab-glow"></span>
+          <button data-tab="mods" class="active">Mods</button>
+          <button data-tab="packs">Resource packs</button>
+          <button data-tab="browse">Browse Modrinth</button>
+          <button data-tab="log">Game log</button>
+          <button data-tab="psettings">Profile settings</button>
+        </nav>
+
+        <div class="tab-body" id="tab-mods">
+          <div id="boost-banner" class="boost-banner hidden">
+            <div class="bb-glow"></div>
+            <div class="bb-text">
+              <div class="bb-title hot-text">🔥 BOOST THIS PROFILE</div>
+              <div class="bb-sub" id="bb-sub"></div>
+            </div>
+            <button id="bb-btn" class="btn hot big">Add boosts</button>
+          </div>
+          <div class="row-between">
+            <p class="hint">Mods with <span class="badge perf">🔥 Boost</span> were added by Mikraze for performance.</p>
+            <button id="recheck-btn" class="btn small">🔥 Add / update boosts</button>
+          </div>
+          <div id="mods-list" class="list"></div>
+        </div>
+
+        <div class="tab-body hidden" id="tab-packs">
+          <p class="hint">Turn packs on in game: Options → Resource Packs.</p>
+          <div id="packs-list" class="list"></div>
+        </div>
+
+        <div class="tab-body hidden" id="tab-browse">
+          <div class="browse-bar">
+            <div class="seg" id="browse-kind">
+              <span class="seg-glow" id="seg-glow"></span>
+              <button data-kind="mod" class="active">Mods</button>
+              <button data-kind="resourcepack">Resource packs</button>
+            </div>
+            <div class="search">
+              <span class="search-icon">⌕</span>
+              <input id="browse-q" type="search" placeholder="Search Modrinth…" autocomplete="off" />
+            </div>
+          </div>
+          <p class="hint" id="browse-hint"></p>
+          <div id="browse-results" class="grid"></div>
+          <button id="browse-more" class="btn ghost full hidden">Load more</button>
+        </div>
+
+        <div class="tab-body hidden" id="tab-log">
+          <pre id="log" class="log">Start the game to see its log here.</pre>
+        </div>
+
+        <div class="tab-body hidden" id="tab-psettings">
+          <div class="form glass">
+            <label>Name <input id="ps-name" /></label>
+            <label>Memory <b id="ps-ram-val" class="ram-val"></b>
+              <input id="ps-ram" type="range" min="1024" max="16384" step="512" />
+            </label>
+            <label>Renderer
+              <select id="ps-renderer">
+                <option value="auto">Auto (Vulkan if your GPU supports it)</option>
+                <option value="vulkan">Vulkan</option>
+                <option value="opengl">OpenGL</option>
+              </select>
+            </label>
+            <p class="hint" id="ps-renderer-hint"></p>
+            <label>Join server on launch <input id="ps-server" placeholder="Optional, e.g. play.yourserver.net" spellcheck="false" /></label>
+            <div class="row">
+              <button id="ps-save" class="btn hot">Save</button>
+              <button id="ps-folder" class="btn">Open folder</button>
+              <span class="grow"></span>
+              <button id="ps-delete" class="btn danger">Delete profile</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="replays-view" class="hidden">
+        <div class="rp-head">
+          <div>
+            <div class="eyebrow">Gallery</div>
+            <h1 class="rp-title hot-text">REPLAYS</h1>
+            <p class="hint" id="rp-count">Looking for recordings…</p>
+          </div>
+          <div class="row">
+            <label class="toggle-line"><span class="switch"><input type="checkbox" id="rp-external" checked /><span></span></span> Other launchers too</label>
+            <button id="rp-refresh" class="btn small">⟳ Refresh</button>
+          </div>
+        </div>
+        <div class="browse-bar">
+          <div class="seg" id="rp-kind">
+            <span class="seg-glow" id="rp-glow"></span>
+            <button data-kind="all" class="active">All</button>
+            <button data-kind="flashback">Flashback</button>
+            <button data-kind="replaymod">ReplayMod</button>
+          </div>
+          <select id="rp-source" class="rp-source"><option value="">Everywhere</option></select>
+          <div class="search">
+            <span class="search-icon">⌕</span>
+            <input id="rp-q" type="search" placeholder="Search replays…" autocomplete="off" />
+          </div>
+        </div>
+        <div id="rp-grid" class="rgrid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- New profile -->
+  <dialog id="dlg-new">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">New profile</h2>
+      <label>Minecraft version
+        <select id="np-version"><option>Loading…</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="np-snapshots" /> Show snapshots</label>
+      <label>Name <input id="np-name" placeholder="Same as version" /></label>
+      <label>Renderer
+        <select id="np-renderer">
+          <option value="auto">Auto (Vulkan if your GPU supports it)</option>
+          <option value="vulkan">Vulkan</option>
+          <option value="opengl">OpenGL</option>
+        </select>
+      </label>
+      <label>Memory <b id="np-ram-val" class="ram-val"></b>
+        <input id="np-ram" type="range" min="1024" max="16384" step="512" />
+      </label>
+      <p class="hint" id="np-perf"></p>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Cancel</button>
+        <button id="np-create" value="ok" class="btn hot">Ignite 🔥</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="dlg-settings">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Settings</h2>
+      <label>Azure client ID (for Microsoft login)
+        <input id="st-client" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
+      </label>
+      <fieldset>
+        <legend>Online play</legend>
+        <div id="prism-status" class="prism-status"></div>
+        <label class="check"><input type="radio" name="lmode" value="auto" /> Auto: use Prism when you have no Microsoft login in Mikraze</label>
+        <label class="check"><input type="radio" name="lmode" value="prism" /> Always play through Prism</label>
+        <label class="check"><input type="radio" name="lmode" value="direct" /> Always start directly (offline accounts / own login)</label>
+        <div class="prism-row">
+          <label>Prism account <select id="st-prism-acc"></select></label>
+          <label>prismlauncher.exe <span class="inline"><input id="st-prism" placeholder="Found automatically" spellcheck="false" /><button type="button" id="st-prism-browse" class="btn small">Browse</button></span></label>
+        </div>
+      </fieldset>
+      <label>Default memory <b id="st-ram-val" class="ram-val"></b>
+        <input id="st-ram" type="range" min="1024" max="16384" step="512" />
+      </label>
+      <fieldset>
+        <legend>When the game starts</legend>
+        <label class="check"><input type="radio" name="after" value="hide" /> Hide the launcher, bring it back when the game closes</label>
+        <label class="check"><input type="radio" name="after" value="close" /> Close the launcher completely (lowest RAM)</label>
+        <label class="check"><input type="radio" name="after" value="keep" /> Keep it open (see the log live)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Effects</legend>
+        <label class="check"><input type="radio" name="fx" value="full" /> Full (embers, glow, animations)</label>
+        <label class="check"><input type="radio" name="fx" value="lite" /> Lite (no background embers)</label>
+        <label class="check"><input type="radio" name="fx" value="off" /> Off (no animations)</label>
+      </fieldset>
+      <details>
+        <summary>Advanced</summary>
+        <label>Custom Java path <input id="st-java" placeholder="Empty = Mojang's Java (recommended)" spellcheck="false" /></label>
+        <label>Extra JVM flags <input id="st-jvm" spellcheck="false" /></label>
+        <p class="hint">Data folder: <code id="st-dir"></code></p>
+        <div class="row">
+          <p class="hint" style="margin:0">Mikraze <b id="st-version"></b> <span id="st-update-status"></span></p>
+          <span class="grow"></span>
+          <button type="button" id="st-check-update" class="btn small">Check for updates</button>
+        </div>
+      </details>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Cancel</button>
+        <button id="st-save" value="ok" class="btn hot">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Accounts -->
+  <dialog id="dlg-login">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Sign in with Microsoft</h2>
+      <div id="login-body"><p>Getting a code…</p></div>
+      <div class="row end"><button value="cancel" class="btn ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-offline">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Offline account</h2>
+      <p class="hint">For singleplayer or offline-mode servers. Online servers need a Microsoft account.</p>
+      <label>Player name <input id="off-name" maxlength="16" /></label>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Cancel</button>
+        <button id="off-add" value="ok" class="btn hot">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Replay viewer -->
+  <dialog id="dlg-replay" class="replay-dlg">
+    <div class="rv-media">
+      <div class="thumb-ph"><span>🎬</span></div>
+      <img id="rv-img" alt="" />
+      <span class="kind" id="rv-kind"></span>
+      <span class="dur" id="rv-dur"></span>
+    </div>
+    <div class="rv-body">
+      <div class="eyebrow" id="rv-source"></div>
+      <h2 id="rv-name" class="rv-name"></h2>
+      <div class="rv-grid" id="rv-grid"></div>
+      <div id="rv-status" class="rv-status hidden"><span class="spinner"></span><span id="rv-status-text"></span></div>
+      <div class="row rv-actions">
+        <button id="rv-open" class="btn hot big">🎬 Open in editor</button>
+        <button id="rv-folder" class="btn">📂 Show in folder</button>
+        <span class="grow"></span>
+        <button id="rv-delete" class="btn danger">Delete</button>
+        <button id="rv-close" class="btn ghost">Close</button>
+      </div>
+      <p class="hint rv-note" id="rv-note"></p>
+    </div>
+  </dialog>
+
+  <!-- Import -->
+  <dialog id="dlg-import" class="wide">
+    <div class="form">
+      <h2 class="hot-text">Import from other launchers</h2>
+      <p class="hint">Each instance becomes a Mikraze profile. Everything is copied; the other launcher keeps its files untouched.</p>
+      <div id="imp-step1">
+        <div class="row-between">
+          <span id="imp-status" class="hint">Scanning your PC…</span>
+          <button id="imp-browse" class="btn small">📁 Browse folder…</button>
+        </div>
+        <div id="imp-list" class="imp-list"></div>
+        <fieldset>
+          <legend>What to bring</legend>
+          <div class="imp-opts">
+            <label class="check"><input type="checkbox" data-opt="settings" checked /> Settings, keybinds &amp; server list</label>
+            <label class="check"><input type="checkbox" data-opt="resourcepacks" checked /> Resource packs</label>
+            <label class="check"><input type="checkbox" data-opt="mods" checked /> Mods (re-downloaded for Fabric)</label>
+            <label class="check"><input type="checkbox" data-opt="shaderpacks" checked /> Shader packs</label>
+            <label class="check"><input type="checkbox" data-opt="worlds" checked /> Worlds</label>
+            <label class="check"><input type="checkbox" data-opt="replays" checked /> Replays (Flashback &amp; ReplayMod)</label>
+            <label class="check"><input type="checkbox" data-opt="screenshots" /> Screenshots</label>
+            <label class="check"><input type="checkbox" data-opt="config" checked /> Mod configs</label>
+            <label class="check"><input type="checkbox" data-opt="add_boosts" checked /> 🔥 Add Mikraze boosts</label>
+          </div>
+        </fieldset>
+        <div class="row end">
+          <button id="imp-cancel" class="btn ghost">Cancel</button>
+          <button id="imp-go" class="btn hot" disabled>Import</button>
+        </div>
+      </div>
+      <div id="imp-step2" class="hidden">
+        <div id="imp-progress" class="imp-list"></div>
+        <div class="row end"><button id="imp-done" class="btn hot" disabled>Done</button></div>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts"></div>
+  <canvas id="burst" class="burst" aria-hidden="true"></canvas>
+  <script src="effects.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

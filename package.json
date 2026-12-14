@@ -1,0 +1,13 @@
+{
+  "name": "mikraze",
+  "private": true,
+  "version": "0.5.0",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
