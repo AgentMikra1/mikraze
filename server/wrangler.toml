@@ -1,0 +1,8 @@
+# Only used for local testing (npx wrangler dev). The real server is set up in the Cloudflare dashboard.
+name = "mikraze-codes"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "CODES"
+id = "local-test"

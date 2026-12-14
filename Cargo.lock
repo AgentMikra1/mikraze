@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "mikraze"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "mikraze-core",
  "serde",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "mikraze-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "ash",

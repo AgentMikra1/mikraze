@@ -1,23 +1,37 @@
-//! Invite-only activation.
+//! Invite-only activation with codes the owner can revoke.
+//!
+//! The owner makes a code (like MKZ-7F3K-QX92-HB4D) in the Testers panel. The code server
+//! (a small Cloudflare Worker, see server/worker.js) locks a code to the first PC that redeems
+//! it, so passing it on does nothing. Each launch the launcher asks the server whether its code
+//! is still on; a revoked code locks the launcher again. Without internet it keeps working for
+//! a few days after the last successful check.
 //!
 //! Each PC has a Device ID (a hash of the machine's own ID, so nothing personal is sent).
-//! The owner turns a tester's Device ID + name into an activation code by signing it with a
-//! private key that only exists on the owner's PC. The launcher checks the signature with the
-//! public key that was baked in when the release was built. A code only works on the PC it was
-//! made for, so passing it on to someone else does nothing.
+//! Owner actions (make, list, revoke...) are signed with the owner's private key, which only
+//! exists on the owner's PC; the server and the launcher only know the public key.
 
 use crate::paths::{ensure_parent, Paths};
 use anyhow::{anyhow, bail, Context, Result};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use crate::net::Net;
+use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 /// Public key (64 hex chars) baked in by the release build. Unset = activation is off (dev builds).
 pub const BUILT_IN_PUBKEY: Option<&str> = option_env!("MIKRAZE_ACTIVATION_PUBKEY");
-const CONTEXT: &str = "mikraze-activation-v1";
+
+/// The code server. Release builds can point elsewhere with MIKRAZE_CODE_SERVER.
+pub const SERVER: &str = match option_env!("MIKRAZE_CODE_SERVER") {
+    Some(s) => s,
+    None => "https://mikraze-codes.agentmikra2000.workers.dev",
+};
+
+/// How long the launcher keeps working without reaching the server.
+pub const OFFLINE_GRACE_SECS: u64 = 5 * 24 * 3600;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
@@ -27,19 +41,28 @@ pub struct Status {
     pub owner: bool,
     pub name: Option<String>,
     pub device_id: String,
+    /// This PC's code (testers only).
+    pub code: Option<String>,
+    /// The last check couldn't reach the server; running on the offline grace period.
+    pub offline: bool,
+    /// Days of offline use left (when offline).
+    pub offline_days_left: Option<u32>,
+    /// Why the launcher is locked, when the server said no.
+    pub message: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Claims {
-    /// Tester's name (shown on their launcher).
-    n: String,
-    /// Device ID the code is for.
-    d: String,
-}
-
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct Saved {
     code: String,
+    #[serde(default)]
+    name: String,
+    /// Unix seconds of the last time the server said yes.
+    #[serde(default)]
+    last_ok: u64,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 fn pubkey() -> Option<VerifyingKey> {
@@ -131,34 +154,61 @@ pub fn normalize_device_id(input: &str) -> Result<String> {
 
 // ---------- codes ----------
 
-fn message(claims_b64: &str) -> Vec<u8> {
-    format!("{CONTEXT}.{claims_b64}").into_bytes()
-}
-
-/// Checks a code against a public key and device. Returns the tester's name.
-fn verify_with(key: &VerifyingKey, code: &str, device: &str) -> Result<String> {
-    let code = code.trim();
-    let rest = code.strip_prefix("MKZ.").ok_or_else(|| anyhow!("That isn't a Mikraze activation code."))?;
-    let (claims_b64, sig_b64) = rest.split_once('.').ok_or_else(|| anyhow!("The code is incomplete. Copy the whole thing."))?;
-    let sig_bytes: [u8; 64] = B64
-        .decode(sig_b64)
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| anyhow!("The code is incomplete. Copy the whole thing."))?;
-    key.verify(&message(claims_b64), &Signature::from_bytes(&sig_bytes))
-        .map_err(|_| anyhow!("This code isn't valid."))?;
-    let claims: Claims = serde_json::from_slice(&B64.decode(claims_b64)?)?;
-    if claims.d != device {
-        bail!("This code was made for a different PC. Ask for a code for your Device ID.");
+/// Accepts codes typed loosely: lower case, spaces, missing dashes, O for 0.
+pub fn normalize_code(input: &str) -> Result<String> {
+    let mut clean: String = input
+        .to_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect();
+    if let Some(rest) = clean.strip_prefix("MKZ") {
+        clean = rest.to_string();
     }
-    Ok(claims.n)
+    if clean.len() != 12 || !clean.bytes().all(|b| ALPHABET.contains(&b)) {
+        bail!("That isn't a Mikraze code. It looks like MKZ-7F3K-QX92-HB4D.");
+    }
+    Ok(format!("MKZ-{}-{}-{}", &clean[0..4], &clean[4..8], &clean[8..12]))
 }
 
-fn sign_with(key: &SigningKey, name: &str, device: &str) -> Result<String> {
-    let claims = Claims { n: name.trim().chars().take(40).collect(), d: device.to_string() };
-    let claims_b64 = B64.encode(serde_json::to_vec(&claims)?);
-    let sig = key.sign(&message(&claims_b64));
-    Ok(format!("MKZ.{claims_b64}.{}", B64.encode(sig.to_bytes())))
+#[derive(Debug, Deserialize, Default)]
+struct Reply {
+    #[serde(default)]
+    ok: bool,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// What the server said, or `Err` when it couldn't be reached.
+async fn post(net: &Net, base: &str, path: &str, body: &Value, owner: Option<&SigningKey>) -> Result<(u16, Value)> {
+    let raw = serde_json::to_string(body)?;
+    let mut req = net
+        .client
+        .post(format!("{}{path}", base.trim_end_matches('/')))
+        .header("content-type", "application/json")
+        .timeout(std::time::Duration::from_secs(15));
+    if let Some(key) = owner {
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis().to_string();
+        let sig = key.sign(format!("{ts}\n{path}\n{raw}").as_bytes());
+        req = req.header("x-mikraze-ts", ts).header("x-mikraze-sig", B64.encode(sig.to_bytes()));
+    }
+    let resp = req.body(raw).send().await.context("Couldn't reach the Mikraze server")?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    Ok((status, v))
+}
+
+/// Server answers that mean "this code is not usable here any more".
+fn is_rejection(reason: &str) -> bool {
+    matches!(reason, "revoked" | "unknown" | "other_pc" | "not_activated" | "bad_request")
 }
 
 // ---------- owner key (only on the owner's PC) ----------
@@ -179,13 +229,24 @@ fn owner_key() -> Option<SigningKey> {
     }
 }
 
-/// Makes an activation code for a tester. Only works on the owner's PC.
-pub fn create_code(name: &str, device_input: &str) -> Result<String> {
-    let key = owner_key().ok_or_else(|| anyhow!("Only the owner's PC (with the activation key) can make codes."))?;
-    if name.trim().is_empty() {
-        bail!("Add the tester's name so you know whose code it is.");
+const ADMIN_ACTIONS: &[&str] = &["ping", "list", "create", "revoke", "restore", "reset", "delete"];
+
+/// Owner-only: talks to the code server's admin side (list, create, revoke, ...).
+pub async fn admin(net: &Net, action: &str, body: Value) -> Result<Value> {
+    let key = owner_key().ok_or_else(|| anyhow!("Only the owner's PC can manage codes."))?;
+    admin_at(net, SERVER, &key, action, body).await
+}
+
+async fn admin_at(net: &Net, base: &str, key: &SigningKey, action: &str, body: Value) -> Result<Value> {
+    if !ADMIN_ACTIONS.contains(&action) {
+        bail!("Unknown action.");
     }
-    sign_with(&key, name, &normalize_device_id(device_input)?)
+    let (status, v) = post(net, base, &format!("/admin/{action}"), &body, Some(key)).await?;
+    if v.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Ok(v);
+    }
+    let msg = v.get("message").and_then(Value::as_str).unwrap_or("The code server said no.");
+    bail!("{msg} (HTTP {status})")
 }
 
 // ---------- this launcher ----------
@@ -194,27 +255,117 @@ fn saved_file(paths: &Paths) -> PathBuf {
     paths.root.join("activation.json")
 }
 
-pub fn status(paths: &Paths) -> Status {
-    let device_id = device_id();
-    let Some(key) = pubkey() else {
-        return Status { required: false, activated: true, owner: false, name: None, device_id };
-    };
-    if owner_key().is_some() {
-        return Status { required: true, activated: true, owner: true, name: Some("Owner".into()), device_id };
-    }
-    let saved: Option<Saved> = std::fs::read(saved_file(paths)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let name = saved.and_then(|s| verify_with(&key, &s.code, &device_id).ok());
-    Status { required: true, activated: name.is_some(), owner: false, name, device_id }
+fn load_saved(paths: &Paths) -> Option<Saved> {
+    let s: Saved = serde_json::from_slice(&std::fs::read(saved_file(paths)).ok()?).ok()?;
+    // Codes from 0.6.0 (MKZ.<data>.<signature>) aren't server codes.
+    normalize_code(&s.code).ok().map(|code| Saved { code, ..s })
 }
 
-pub fn activate(paths: &Paths, code: &str) -> Result<Status> {
-    let key = pubkey().ok_or_else(|| anyhow!("This build doesn't need activation."))?;
-    let device = device_id();
-    verify_with(&key, code, &device)?;
+fn store(paths: &Paths, s: &Saved) -> Result<()> {
     let f = saved_file(paths);
     ensure_parent(&f)?;
-    std::fs::write(&f, serde_json::to_vec_pretty(&Saved { code: code.trim().to_string() })?).context("saving activation")?;
-    Ok(status(paths))
+    std::fs::write(&f, serde_json::to_vec_pretty(s)?).context("saving activation")
+}
+
+fn forget(paths: &Paths) {
+    let _ = std::fs::remove_file(saved_file(paths));
+}
+
+fn base_status(device_id: String) -> Status {
+    Status { required: true, activated: false, owner: false, name: None, device_id, code: None, offline: false, offline_days_left: None, message: None }
+}
+
+/// Quick, offline answer (used at startup and before actions): owner, or a saved code that
+/// the server confirmed recently enough.
+pub fn status(paths: &Paths) -> Status {
+    let device_id = device_id();
+    if pubkey().is_none() {
+        return Status { required: false, activated: true, ..base_status(device_id) };
+    }
+    if owner_key().is_some() {
+        return Status { activated: true, owner: true, name: Some("Owner".into()), ..base_status(device_id) };
+    }
+    local_status(paths, device_id)
+}
+
+fn local_status(paths: &Paths, device_id: String) -> Status {
+    let mut st = base_status(device_id);
+    if let Some(s) = load_saved(paths) {
+        let age = now().saturating_sub(s.last_ok);
+        st.activated = age < OFFLINE_GRACE_SECS;
+        st.name = Some(s.name).filter(|n| !n.is_empty());
+        st.code = Some(s.code);
+        if !st.activated {
+            st.message = Some("Mikraze couldn't reach its server for a few days. Connect to the internet to keep using it.".into());
+        }
+    }
+    st
+}
+
+/// Asks the server whether this PC's code is still on. Revoked codes lock the launcher;
+/// no internet keeps it running on the grace period.
+pub async fn check(paths: &Paths, net: &Net) -> Status {
+    let st = status(paths);
+    if !st.required || st.owner {
+        return st;
+    }
+    check_at(paths, net, SERVER, st.device_id).await
+}
+
+async fn check_at(paths: &Paths, net: &Net, base: &str, device_id: String) -> Status {
+    let Some(mut saved) = load_saved(paths) else { return local_status(paths, device_id) };
+    let body = json!({ "code": saved.code, "device": device_id, "version": env!("CARGO_PKG_VERSION") });
+    match post(net, base, "/check", &body, None).await {
+        Ok((_, v)) => {
+            let r: Reply = serde_json::from_value(v).unwrap_or_default();
+            if r.ok {
+                saved.last_ok = now();
+                if !r.name.is_empty() {
+                    saved.name = r.name;
+                }
+                let _ = store(paths, &saved);
+                local_status(paths, device_id)
+            } else if is_rejection(&r.reason) {
+                forget(paths);
+                Status { message: Some(r.message).filter(|m| !m.is_empty()), ..local_status(paths, device_id) }
+            } else {
+                offline_status(paths, device_id)
+            }
+        }
+        Err(_) => offline_status(paths, device_id),
+    }
+}
+
+fn offline_status(paths: &Paths, device_id: String) -> Status {
+    let mut st = local_status(paths, device_id);
+    if let Some(s) = load_saved(paths) {
+        st.offline = true;
+        let left = OFFLINE_GRACE_SECS.saturating_sub(now().saturating_sub(s.last_ok));
+        st.offline_days_left = Some(left.div_ceil(24 * 3600) as u32);
+    }
+    st
+}
+
+/// Redeems a code for this PC.
+pub async fn activate(paths: &Paths, net: &Net, code: &str) -> Result<Status> {
+    if pubkey().is_none() {
+        bail!("This build doesn't need activation.");
+    }
+    activate_at(paths, net, SERVER, code, device_id()).await
+}
+
+async fn activate_at(paths: &Paths, net: &Net, base: &str, code: &str, device_id: String) -> Result<Status> {
+    let code = normalize_code(code)?;
+    let body = json!({ "code": code, "device": device_id, "version": env!("CARGO_PKG_VERSION") });
+    let (_, v) = post(net, base, "/activate", &body, None)
+        .await
+        .map_err(|_| anyhow!("Couldn't reach the Mikraze server. Check your internet and try again."))?;
+    let r: Reply = serde_json::from_value(v).unwrap_or_default();
+    if !r.ok {
+        bail!("{}", if r.message.is_empty() { "The code server said no.".to_string() } else { r.message });
+    }
+    store(paths, &Saved { code, name: r.name, last_ok: now() })?;
+    Ok(local_status(paths, device_id))
 }
 
 /// Refuses an action when this launcher isn't activated.
@@ -222,7 +373,7 @@ pub fn require(paths: &Paths) -> Result<()> {
     if status(paths).activated {
         Ok(())
     } else {
-        bail!("Mikraze isn't activated on this PC yet.")
+        bail!("Mikraze isn't activated on this PC.")
     }
 }
 
@@ -241,72 +392,75 @@ mod tests {
     }
 
     #[test]
-    fn codes_only_work_on_their_own_pc() {
-        let key = SigningKey::from_bytes(&[7u8; 32]);
-        let pubk = key.verifying_key();
-        let friend = device_id_from("friend-pc");
-        let stranger = device_id_from("stranger-pc");
-        let code = sign_with(&key, "Steve", &friend).unwrap();
-        assert_eq!(verify_with(&pubk, &code, &friend).unwrap(), "Steve");
-        assert!(verify_with(&pubk, &code, &stranger).unwrap_err().to_string().contains("different PC"));
-        // Tampering: swap in the stranger's device ID while keeping the signature.
-        let parts: Vec<&str> = code.split('.').collect();
-        let forged_claims = B64.encode(serde_json::to_vec(&Claims { n: "Steve".into(), d: stranger.clone() }).unwrap());
-        let forged = format!("MKZ.{forged_claims}.{}", parts[2]);
-        assert!(verify_with(&pubk, &forged, &stranger).unwrap_err().to_string().contains("isn't valid"));
-        // A code signed with a different key is rejected.
-        let other = SigningKey::from_bytes(&[9u8; 32]);
-        let fake = sign_with(&other, "Steve", &friend).unwrap();
-        assert!(verify_with(&pubk, &fake, &friend).is_err());
-        assert!(verify_with(&pubk, "hello", &friend).is_err());
-        assert!(verify_with(&pubk, &code[..code.len() - 10], &friend).is_err());
+    fn codes_are_read_loosely() {
+        assert_eq!(normalize_code("mkz-7f3k-qx92-hb4d").unwrap(), "MKZ-7F3K-QX92-HB4D");
+        assert_eq!(normalize_code(" 7F3K QX92 HB4D ").unwrap(), "MKZ-7F3K-QX92-HB4D");
+        assert_eq!(normalize_code("MKZ-7F3K-QX92-HBOD").unwrap(), "MKZ-7F3K-QX92-HB0D");
+        assert!(normalize_code("MKZ.eyJu.abc").is_err());
+        assert!(normalize_code("hello").is_err());
     }
 
     #[test]
-    fn works_with_keys_made_by_node() {
-        // Generated with node's crypto.generateKeyPairSync('ed25519'), as the setup script does.
-        let seed = std::env::var("NODE_SEED").ok();
-        let pubhex = std::env::var("NODE_PUB").ok();
-        if let (Some(seed), Some(pubhex)) = (seed, pubhex) {
-            let sk = SigningKey::from_bytes(&hex::decode(seed).unwrap().try_into().unwrap());
-            assert_eq!(hex::encode(sk.verifying_key().to_bytes()), pubhex);
-        }
-    }
-}
-
-#[cfg(test)]
-mod flow_tests {
-    use super::*;
-
-    /// Runs only when built with MIKRAZE_ACTIVATION_PUBKEY (like a release) and OWNER_SEED set.
-    #[test]
-    fn owner_makes_code_tester_activates() {
-        let (Some(_), Ok(seed)) = (BUILT_IN_PUBKEY, std::env::var("OWNER_SEED")) else { return };
-        let tmp = std::env::temp_dir().join(format!("mikraze-act-{}", std::process::id()));
+    fn grace_period_and_old_codes() {
+        let tmp = std::env::temp_dir().join(format!("mikraze-grace-{}", std::process::id()));
+        let paths = Paths::new(tmp.clone());
+        let dev = device_id_from("pc");
+        assert!(!local_status(&paths, dev.clone()).activated);
+        store(&paths, &Saved { code: "MKZ-AAAA-BBBB-CCCC".into(), name: "Sam".into(), last_ok: now() - 3600 }).unwrap();
+        let st = local_status(&paths, dev.clone());
+        assert!(st.activated && st.name.as_deref() == Some("Sam"));
+        store(&paths, &Saved { code: "MKZ-AAAA-BBBB-CCCC".into(), name: "Sam".into(), last_ok: now() - OFFLINE_GRACE_SECS - 1 }).unwrap();
+        let st = local_status(&paths, dev.clone());
+        assert!(!st.activated && st.message.is_some());
+        std::fs::write(saved_file(&paths), r#"{"code":"MKZ.eyJuIjoiUyJ9.c2ln"}"#).unwrap();
+        assert!(!local_status(&paths, dev).activated, "0.6.0 codes don't count");
         let _ = std::fs::remove_dir_all(&tmp);
-        let paths = Paths::new(tmp.join("data"));
-        std::env::set_var("HOME", tmp.join("home"));
-        std::env::set_var("USERPROFILE", tmp.join("home"));
+    }
 
-        // Owner PC: key present -> unlocked, can make codes.
-        let keyfile = owner_key_file().unwrap();
-        std::fs::create_dir_all(keyfile.parent().unwrap()).unwrap();
-        std::fs::write(&keyfile, &seed).unwrap();
-        let s = status(&paths);
-        assert!(s.required && s.activated && s.owner);
-        let code = create_code("Friend", &s.device_id).unwrap();
-        assert!(create_code("Friend", "nope").is_err());
+    /// Full flow against a running code server (npx wrangler dev). Runs only when
+    /// MIKRAZE_TEST_SERVER and TEST_OWNER_SEED (hex) are set.
+    #[tokio::test]
+    async fn against_code_server() {
+        let (Ok(base), Ok(seed)) = (std::env::var("MIKRAZE_TEST_SERVER"), std::env::var("TEST_OWNER_SEED")) else { return };
+        let key = SigningKey::from_bytes(&hex::decode(seed.trim()).unwrap().try_into().unwrap());
+        let net = Net::new().unwrap();
+        let tmp = std::env::temp_dir().join(format!("mikraze-srv-{}", std::process::id()));
+        let friend = Paths::new(tmp.join("friend"));
+        let stranger = Paths::new(tmp.join("stranger"));
+        let (fdev, sdev) = (device_id_from("friend-pc"), device_id_from("stranger-pc"));
 
-        // Tester PC (no key): locked until the code is entered, then stays activated.
-        std::fs::remove_file(&keyfile).unwrap();
-        assert!(!status(&paths).activated);
-        assert!(require(&paths).is_err());
-        assert!(activate(&paths, "MKZ.garbage.x").is_err());
-        let after = activate(&paths, &code).unwrap();
-        assert!(after.activated && !after.owner);
-        assert_eq!(after.name.as_deref(), Some("Friend"));
-        assert!(status(&paths).activated, "survives a restart");
-        assert!(create_code("x", &after.device_id).is_err(), "testers can't make codes");
+        admin_at(&net, &base, &key, "ping", json!({})).await.unwrap();
+        let wrong = SigningKey::from_bytes(&[3u8; 32]);
+        assert!(admin_at(&net, &base, &wrong, "list", json!({})).await.is_err(), "other keys can't manage codes");
+
+        let made = admin_at(&net, &base, &key, "create", json!({ "name": "Friend" })).await.unwrap();
+        let code = made["code"].as_str().unwrap().to_string();
+
+        let st = activate_at(&friend, &net, &base, &code.to_lowercase(), fdev.clone()).await.unwrap();
+        assert!(st.activated && st.name.as_deref() == Some("Friend"));
+        let err = activate_at(&stranger, &net, &base, &code, sdev.clone()).await.unwrap_err().to_string();
+        assert!(err.contains("another PC"), "{err}");
+        assert!(check_at(&friend, &net, &base, fdev.clone()).await.activated);
+
+        let list = admin_at(&net, &base, &key, "list", json!({})).await.unwrap();
+        let row = list["codes"].as_array().unwrap().iter().find(|c| c["code"] == code.as_str()).unwrap().clone();
+        assert_eq!(row["device"], fdev.as_str());
+
+        admin_at(&net, &base, &key, "revoke", json!({ "code": code })).await.unwrap();
+        let st = check_at(&friend, &net, &base, fdev.clone()).await;
+        assert!(!st.activated && st.message.unwrap().contains("turned off"));
+        assert!(load_saved(&friend).is_none(), "revoked code is forgotten");
+
+        admin_at(&net, &base, &key, "restore", json!({ "code": code })).await.unwrap();
+        admin_at(&net, &base, &key, "reset", json!({ "code": code })).await.unwrap();
+        assert!(activate_at(&stranger, &net, &base, &code, sdev.clone()).await.unwrap().activated, "reset moves it to a new PC");
+
+        // Server down: stays activated on the grace period.
+        let st = check_at(&stranger, &net, "http://127.0.0.1:9", sdev.clone()).await;
+        assert!(st.activated && st.offline && st.offline_days_left == Some(5));
+
+        admin_at(&net, &base, &key, "delete", json!({ "code": code })).await.unwrap();
+        assert!(!check_at(&stranger, &net, &base, sdev).await.activated);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

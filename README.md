@@ -146,21 +146,35 @@ Change the performance mod list in `core/src/perf.rs`.
 
 ## Invite-only activation
 
-Release builds open on a lock screen until they're activated. Each PC shows its **Device ID**
-(like `7K3M-Q9TX-2B8R-H4WD`, a hash of the machine's own ID). To invite someone:
+Release builds open on a lock screen until someone enters an **invite code**. To invite someone:
 
-1. They send you the Device ID from their lock screen (it has a Copy button).
-2. In **your** Mikraze: Settings → **Testers** → their name + Device ID → **Create code** → Copy.
-3. They paste the code once. Mikraze stays activated on that PC, including after updates and reinstalls.
+1. In **your** Mikraze: Settings → **Testers** → **Manage codes** → type their name → **Create code**.
+2. Send them the code (like `MKZ-7F3K-QX92-HB4D`). They enter it once on the lock screen.
 
-A code only works on the PC it was made for, so sharing it, or the installer, doesn't let anyone
-else in. Codes are signed with `%USERPROFILE%\.mikraze-keys\activation.key`, which only exists on your
-PC. Your own Mikraze unlocks automatically because of it, and the Testers panel only shows there.
-Local builds (`build-windows.bat`) have no lock.
+The list shows every code: who it's for, whether it's been used, which PC has it, when it was last
+online, and the version it runs. Per code:
 
-Limits: this keeps out people who get the installer or a code. It doesn't stop a skilled programmer
-from modifying the app, and anyone with the source code could build an unlocked copy, which is a
-reason to make the source repo private.
+- **Turn off**: their Mikraze locks the next time it starts (or within 3 hours if it's open).
+  **Turn on** brings it back; they enter the code again.
+- **New PC**: frees the code so it can be activated on a different PC (e.g. they got a new computer).
+- **🗑 Delete**: removes the code for good.
+
+A code works on the first PC that uses it. Anyone else who tries it gets "already in use on another PC".
+Mikraze checks its code each time it starts. Without internet it keeps working for 5 days after the
+last successful check, then asks to go online.
+
+**How it works:** the codes live on a small free Cloudflare Worker (`server/worker.js`) at
+`https://mikraze-codes.agentmikra2000.workers.dev`, stored in the KV namespace `mikraze-codes`.
+Only your PC can manage codes: its requests are signed with `%USERPROFILE%\.mikraze-keys\activation.key`,
+and the server only knows the matching public key. Your own Mikraze also unlocks automatically because
+of that key, and the Testers panel only shows there. Local builds (`build-windows.bat`) have no lock.
+
+To change the server code: Cloudflare dashboard → Workers & Pages → **mikraze-codes** → Edit code.
+To test it locally: `cd server && npx wrangler dev` with `OWNER_PUBKEY=<hex>` in `server/.dev.vars`.
+
+Limits: this keeps out people who get the installer or someone else's code. It doesn't stop a skilled
+programmer from modifying the app, and anyone with the source code could build an unlocked copy,
+which is a reason to make the source repo private.
 
 ## Mikraze HUD (Right Shift menu)
 

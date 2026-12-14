@@ -702,14 +702,21 @@ fn activation_status(state: State<'_, AppState>) -> activation::Status {
     activation::status(&state.paths)
 }
 
+/// Online check: is this PC's code still on?
 #[tauri::command]
-fn activate(state: State<'_, AppState>, code: String) -> Res<activation::Status> {
-    activation::activate(&state.paths, &code).map_err(err)
+async fn activation_check(state: State<'_, AppState>) -> Res<activation::Status> {
+    Ok(activation::check(&state.paths, &state.net).await)
 }
 
 #[tauri::command]
-fn create_activation_code(name: String, device_id: String) -> Res<String> {
-    activation::create_code(&name, &device_id).map_err(err)
+async fn activate(state: State<'_, AppState>, code: String) -> Res<activation::Status> {
+    activation::activate(&state.paths, &state.net, &code).await.map_err(err)
+}
+
+/// Owner only: list / create / revoke / restore / reset / delete codes on the code server.
+#[tauri::command]
+async fn codes_admin(state: State<'_, AppState>, action: String, body: Option<serde_json::Value>) -> Res<serde_json::Value> {
+    activation::admin(&state.net, &action, body.unwrap_or_else(|| serde_json::json!({}))).await.map_err(err)
 }
 
 fn main() {
@@ -762,7 +769,8 @@ fn main() {
             check_update,
             activation_status,
             activate,
-            create_activation_code,
+            activation_check,
+            codes_admin,
             install_update,
             reveal_replay,
             delete_replay,

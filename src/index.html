@@ -29,17 +29,13 @@
     <div class="lock-card">
       <div class="lock-mark"><div class="flame-m"></div></div>
       <h1 class="hot-text">INVITE ONLY</h1>
-      <p class="lock-sub">Mikraze is in private testing. Send your <b>Device ID</b> to the person who invited you, and they'll send you an activation code.</p>
-      <div class="lock-label">Your Device ID</div>
-      <div class="device-box">
-        <span id="lock-device"></span>
-        <button id="lock-copy" class="btn small">Copy</button>
-      </div>
-      <div class="lock-label">Activation code</div>
-      <textarea id="lock-code" rows="3" placeholder="Paste your MKZ.… code here" spellcheck="false"></textarea>
+      <p class="lock-sub">Mikraze is in private testing. Enter the <b>invite code</b> you got from the person who invited you.</p>
+      <div id="lock-reason" class="lock-reason hidden"></div>
+      <div class="lock-label">Invite code</div>
+      <input id="lock-code" class="code-input" placeholder="MKZ-XXXX-XXXX-XXXX" maxlength="22" spellcheck="false" autocomplete="off" />
       <div id="lock-error" class="lock-error hidden"></div>
       <button id="lock-go" class="btn hot big full">Activate 🔥</button>
-      <p class="lock-foot">You only do this once. The code only works on this PC.</p>
+      <p class="lock-foot">You only do this once. A code works on one PC only.</p>
     </div>
   </div>
 
@@ -298,16 +294,7 @@
       </fieldset>
       <fieldset id="st-testers" class="hidden">
         <legend>Testers (only on your PC)</legend>
-        <p class="hint" style="margin:0">Make an activation code for a friend: ask for the Device ID shown on his lock screen.</p>
-        <div class="prism-row">
-          <label>Name <input id="tc-name" placeholder="Friend's name" /></label>
-          <label>Device ID <input id="tc-device" placeholder="7K3M-Q9TX-2B8R-H4WD" spellcheck="false" /></label>
-        </div>
-        <div class="row"><button type="button" id="tc-go" class="btn hot small">Create code</button><span class="grow"></span></div>
-        <div id="tc-out" class="tc-out hidden">
-          <textarea id="tc-code" rows="3" readonly></textarea>
-          <button type="button" id="tc-copy" class="btn small">Copy code</button>
-        </div>
+        <div class="row"><p class="hint" style="margin:0">Make invite codes, see who uses them, and turn them off.</p><span class="grow"></span><button type="button" id="st-codes" class="btn hot small">Manage codes</button></div>
       </fieldset>
       <details>
         <summary>Advanced</summary>
@@ -345,6 +332,40 @@
       <div class="row end">
         <button value="cancel" class="btn ghost">Cancel</button>
         <button id="off-add" value="ok" class="btn hot">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Invite codes (owner only) -->
+  <dialog id="dlg-codes" class="wide codes-dlg">
+    <div class="codes-head">
+      <div>
+        <h2 class="hot-text">Invite codes</h2>
+        <p class="hint" style="margin:0">Each code works on one PC. Turn a code off and that launcher locks the next time it starts.</p>
+      </div>
+      <button type="button" id="cd-close" class="btn ghost small">Close</button>
+    </div>
+    <div class="codes-new">
+      <input id="cd-name" placeholder="Who is it for? (e.g. Steve)" maxlength="40" />
+      <button type="button" id="cd-create" class="btn hot">Create code</button>
+    </div>
+    <div id="cd-fresh" class="cd-fresh hidden">
+      <span class="cd-fresh-label">New code for <b id="cd-fresh-name"></b></span>
+      <span id="cd-fresh-code" class="cd-fresh-code"></span>
+      <button type="button" id="cd-fresh-copy" class="btn small">Copy</button>
+    </div>
+    <div id="cd-status" class="hint"></div>
+    <div id="cd-list" class="cd-list"></div>
+  </dialog>
+
+  <!-- In-app yes/no question -->
+  <dialog id="dlg-ask" class="ask-dlg">
+    <form method="dialog" class="form">
+      <h2 id="ask-title" class="hot-text"></h2>
+      <p id="ask-text" class="hint"></p>
+      <div class="row end">
+        <button value="no" class="btn ghost">Cancel</button>
+        <button value="yes" id="ask-yes" class="btn hot"></button>
       </div>
     </form>
   </dialog>

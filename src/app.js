@@ -424,10 +424,142 @@ async function saveSettings() {
 function renderActivation(a) {
   state.activation = a;
   $("lock").classList.toggle("hidden", !a.required || a.activated);
-  $("lock-device").textContent = a.device_id;
+  $("lock-reason").textContent = a.message || "";
+  $("lock-reason").classList.toggle("hidden", !a.message);
   $("st-device").textContent = a.device_id;
-  $("st-activation").textContent = !a.required ? "" : a.owner ? "· owner" : a.activated ? `· activated for ${a.name}` : "· not activated";
+  $("st-activation").textContent = !a.required
+    ? ""
+    : a.owner
+    ? "· owner"
+    : a.activated
+    ? `· activated${a.name ? " for " + a.name : ""}${a.code ? " (" + a.code + ")" : ""}${a.offline ? ` · offline, ${a.offline_days_left} day(s) left` : ""}`
+    : "· not activated";
   $("st-testers").classList.toggle("hidden", !a.owner);
+}
+
+/** Asks the code server whether this PC's code is still on (start-up and every few hours). */
+async function recheckActivation() {
+  const a = state.activation;
+  if (!a || !a.required || a.owner || !a.code) return;
+  try {
+    const now = await call("activation_check", {}, { quiet: true });
+    const wasOpen = a.activated;
+    renderActivation(now);
+    if (wasOpen && !now.activated) toast("Mikraze is locked", now.message || "Your invite code is no longer active.", true);
+    else if (now.offline && now.offline_days_left <= 2) toast("Can't reach the Mikraze server", `Mikraze keeps working offline for ${now.offline_days_left} more day(s).`);
+  } catch {}
+}
+
+// ---------- invite codes (owner) ----------
+const ago = (ms) => {
+  if (!ms) return "never";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+};
+
+async function codesAdmin(action, body) {
+  return call("codes_admin", { action, body: body || {} }, { quiet: true });
+}
+
+async function loadCodes() {
+  $("cd-status").textContent = "Loading…";
+  try {
+    const r = await codesAdmin("list");
+    state.codes = r.codes || [];
+    $("cd-status").textContent = state.codes.length ? `${state.codes.length} code(s) · ${state.codes.filter((c) => c.device && !c.revoked).length} in use` : "";
+    renderCodes();
+  } catch (e) {
+    $("cd-status").textContent = "Couldn't reach the code server: " + e;
+  }
+}
+
+function renderCodes() {
+  const list = $("cd-list");
+  if (!state.codes.length) {
+    list.innerHTML = `<div class="cd-empty">No codes yet. Type a name above and press <b>Create code</b>.</div>`;
+    return;
+  }
+  list.innerHTML = state.codes
+    .map((c) => {
+      const st = c.revoked
+        ? `<b class="offc">Turned off</b>`
+        : c.device
+        ? `<b class="on">In use</b> · on PC ${esc(c.device.slice(0, 9))}…<br>Last online ${ago(c.last_seen)}${c.version ? " · v" + esc(c.version) : ""}`
+        : `<b class="wait">Not used yet</b> · made ${ago(c.created)}`;
+      const acts = [
+        c.revoked ? `<button class="btn small" data-act="restore">Turn on</button>` : `<button class="btn small" data-act="revoke">Turn off</button>`,
+        c.device ? `<button class="btn ghost small" data-act="reset" title="Let this code be used on a different PC">New PC</button>` : "",
+        `<button class="btn ghost small" data-act="delete" title="Delete this code">🗑</button>`,
+      ].join("");
+      return `<div class="cd-row ${c.revoked ? "off" : ""}" data-code="${esc(c.code)}">
+        <span class="who">${esc(c.name)}</span>
+        <span class="code" title="Click to copy">${esc(c.code)}</span>
+        <span class="state">${st}</span>
+        <span class="acts">${acts}</span>
+      </div>`;
+    })
+    .join("");
+}
+
+/** Themed yes/no question that waits for the answer. */
+function ask(title, text, yes = "Yes") {
+  const dlg = $("dlg-ask");
+  $("ask-title").textContent = title;
+  $("ask-text").textContent = text;
+  $("ask-yes").textContent = yes;
+  dlg.returnValue = "";
+  dlg.showModal();
+  return new Promise((resolve) => dlg.addEventListener("close", () => resolve(dlg.returnValue === "yes"), { once: true }));
+}
+
+async function codeAction(code, act) {
+  const c = state.codes.find((x) => x.code === code);
+  const name = c ? c.name : code;
+  const q = {
+    revoke: ["Turn off this code?", `${name}'s Mikraze locks the next time it starts. You can turn it back on later.`, "Turn off"],
+    reset: ["Move to a new PC?", `${name}'s code gets freed so it can be activated on a different PC. The PC that has it now gets locked out.`, "Free the code"],
+    delete: ["Delete this code?", `${name}'s Mikraze locks and the code is gone for good.`, "Delete"],
+  }[act];
+  if (q && !(await ask(...q))) return;
+  try {
+    await codesAdmin(act, { code });
+    toast({ revoke: "Code turned off", restore: "Code turned back on", reset: "Code freed for a new PC", delete: "Code deleted" }[act], name);
+    await loadCodes();
+  } catch (e) {
+    toast("That didn't work", String(e), true);
+  }
+}
+
+async function createCode() {
+  const name = $("cd-name").value.trim();
+  if (!name) return $("cd-name").focus();
+  $("cd-create").disabled = true;
+  try {
+    const r = await codesAdmin("create", { name });
+    $("cd-name").value = "";
+    $("cd-fresh-name").textContent = r.name;
+    $("cd-fresh-code").textContent = r.code;
+    $("cd-fresh").classList.remove("hidden");
+    const box = $("cd-fresh").getBoundingClientRect();
+    FX.burst(box.left + box.width / 2, box.top + box.height / 2, 70);
+    await loadCodes();
+  } catch (e) {
+    toast("Couldn't make a code", String(e), true);
+  } finally {
+    $("cd-create").disabled = false;
+  }
+}
+
+function openCodes() {
+  $("dlg-settings")?.close?.();
+  $("cd-fresh").classList.add("hidden");
+  $("dlg-codes").showModal();
+  state.codes = state.codes || [];
+  renderCodes();
+  loadCodes();
 }
 
 async function copyText(text, btn) {
@@ -444,7 +576,7 @@ async function copyText(text, btn) {
 async function tryActivate() {
   const code = $("lock-code").value.trim();
   const err = $("lock-error");
-  if (!code) return;
+  if (!code) return $("lock-code").focus();
   $("lock-go").disabled = true;
   try {
     const a = await call("activate", { code }, { quiet: true });
@@ -452,7 +584,7 @@ async function tryActivate() {
     FX.burst(window.innerWidth / 2, window.innerHeight / 2, 160);
     $("lock").classList.add("unlocking");
     setTimeout(() => { $("lock").classList.remove("unlocking"); renderActivation(a); }, 650);
-    toast(`Welcome, ${a.name} 🔥`, "Mikraze is activated on this PC.");
+    toast(`Welcome${a.name ? ", " + a.name : ""} 🔥`, "Mikraze is activated on this PC.");
   } catch (e) {
     err.textContent = String(e);
     err.classList.remove("hidden");
@@ -881,19 +1013,23 @@ function wire() {
   $("rv-open").onclick = () => openInEditor().catch(() => {});
 
   // activation
-  $("lock-copy").onclick = () => copyText($("lock-device").textContent, $("lock-copy"));
   $("lock-go").onclick = tryActivate;
-  $("lock-code").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); tryActivate(); } });
-  $("tc-go").onclick = async () => {
-    try {
-      const code = await call("create_activation_code", { name: $("tc-name").value, deviceId: $("tc-device").value }, { quiet: true });
-      $("tc-code").value = code;
-      $("tc-out").classList.remove("hidden");
-    } catch (e) {
-      toast("Couldn't make a code", String(e), true);
+  $("lock-code").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); tryActivate(); } });
+  $("lock-code").addEventListener("input", () => $("lock-error").classList.add("hidden"));
+  $("st-codes").onclick = openCodes;
+  $("cd-close").onclick = () => $("dlg-codes").close();
+  $("cd-create").onclick = createCode;
+  $("cd-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); createCode(); } });
+  $("cd-fresh-copy").onclick = () => copyText($("cd-fresh-code").textContent, $("cd-fresh-copy"));
+  $("cd-list").addEventListener("click", (e) => {
+    const row = e.target.closest(".cd-row");
+    if (!row) return;
+    const btn = e.target.closest("button[data-act]");
+    if (btn) return codeAction(row.dataset.code, btn.dataset.act);
+    if (e.target.classList.contains("code")) {
+      navigator.clipboard.writeText(row.dataset.code).then(() => toast("Code copied", row.dataset.code)).catch(() => {});
     }
-  };
-  $("tc-copy").onclick = () => copyText($("tc-code").value, $("tc-copy"));
+  });
 
   // updates
   $("ub-btn").onclick = installUpdate;
@@ -1162,5 +1298,7 @@ function wire() {
   renderSidebar();
   FX.hideSplash();
   setTimeout(() => checkForUpdate(false), 2500);
+  recheckActivation();
+  setInterval(recheckActivation, 3 * 60 * 60 * 1000);
   document.fonts.ready.then(() => FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active")));
 })();
