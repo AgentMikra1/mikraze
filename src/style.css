@@ -787,3 +787,16 @@ input, select, textarea { font-family: var(--body); }
 .pplay { font-size: 11px; color: var(--dim); white-space: nowrap; margin-top: 1px; }
 .pcard.active .pplay { color: var(--muted); }
 .psub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- memory picker ---- */
+.ram-row { display: flex; align-items: center; gap: 12px; }
+.ram-row input[type=range] { flex: 1; }
+.ram-box { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 700 12px var(--head); }
+.ram-box input { width: 70px; text-align: center; font: 700 14px var(--head); color: var(--gold); padding: 6px 4px; }
+.ram-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ram-presets button { background: rgba(255, 255, 255, .04); border: 1px solid var(--edge); color: var(--muted); border-radius: 8px; padding: 5px 10px;
+  font: 700 11px var(--head); letter-spacing: .04em; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.ram-presets button:hover { border-color: var(--edge-hot); color: var(--text); }
+.ram-presets button.on { background: var(--fire); color: #1a0606; border-color: transparent; }
+#ps-ram-hint { display: block; margin-top: 6px; transition: color .2s; }
+#ps-ram-hint.saved { color: #7cf0a4; }

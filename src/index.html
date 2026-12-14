@@ -188,7 +188,15 @@
           <div class="form glass">
             <label>Name <input id="ps-name" /></label>
             <label>Memory <b id="ps-ram-val" class="ram-val"></b>
-              <input id="ps-ram" type="range" min="1024" max="16384" step="512" />
+              <span class="ram-row">
+                <input id="ps-ram" type="range" min="1024" max="32768" step="512" />
+                <span class="ram-box"><input id="ps-ram-gb" type="number" min="1" max="32" step="0.5" /> GB</span>
+              </span>
+              <span class="ram-presets" id="ps-ram-presets">
+                <button type="button" data-gb="2">2 GB</button><button type="button" data-gb="4">4 GB</button><button type="button" data-gb="6">6 GB</button>
+                <button type="button" data-gb="8">8 GB</button><button type="button" data-gb="12">12 GB</button><button type="button" data-gb="16">16 GB</button>
+              </span>
+              <small class="hint" id="ps-ram-hint">Saves right away. Takes effect the next time you press Play.</small>
             </label>
             <label>Renderer
               <select id="ps-renderer">
@@ -255,7 +263,7 @@
         </select>
       </label>
       <label>Memory <b id="np-ram-val" class="ram-val"></b>
-        <input id="np-ram" type="range" min="1024" max="16384" step="512" />
+        <input id="np-ram" type="range" min="1024" max="32768" step="512" />
       </label>
       <p class="hint" id="np-perf"></p>
       <div class="row end">
@@ -284,7 +292,7 @@
         </div>
       </fieldset>
       <label>Default memory <b id="st-ram-val" class="ram-val"></b>
-        <input id="st-ram" type="range" min="1024" max="16384" step="512" />
+        <input id="st-ram" type="range" min="1024" max="32768" step="512" />
       </label>
       <fieldset>
         <legend>When the game starts</legend>

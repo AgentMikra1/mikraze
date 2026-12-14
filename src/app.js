@@ -387,13 +387,15 @@ function renderContent(p) {
   $("shaders-list").innerHTML = shaders.length ? shaders.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No shader packs yet. Find some in Browse Modrinth → Shaders.</p>';
 }
 
+// Fields you're typing in aren't overwritten when the screen redraws (it redraws often).
+const psDirty = new Set();
+let psFor = null;
 function renderProfileSettings(p) {
-  $("ps-name").value = p.name;
-  $("ps-ram").value = p.ram_mb;
-  FX.paintRange($("ps-ram"));
-  $("ps-ram-val").textContent = mb(p.ram_mb);
-  $("ps-renderer").value = p.renderer;
-  $("ps-server").value = p.join_server || "";
+  if (psFor !== p.id) { psDirty.clear(); psFor = p.id; }
+  if (!psDirty.has("name")) $("ps-name").value = p.name;
+  if (!psDirty.has("ram")) showRam(p.ram_mb);
+  if (!psDirty.has("renderer")) $("ps-renderer").value = p.renderer;
+  if (!psDirty.has("server")) $("ps-server").value = p.join_server || "";
   const hints = [];
   if (!state.vulkan) hints.push("Your GPU/driver doesn't report Vulkan 1.2, so Auto uses OpenGL. Updating your graphics driver may fix that.");
   if (vanillaVulkan(p.mc_version)) hints.push("This version has Vulkan built in. To force OpenGL, also set Video Settings → Graphics API in game.");
@@ -1460,7 +1462,16 @@ function wire() {
     }
   });
 
-  $("ps-ram").oninput = (e) => ($("ps-ram-val").textContent = mb(+e.target.value));
+  // Memory: slider, exact number or a preset. Saved on its own as soon as you let go.
+  $("ps-ram").oninput = (e) => { psDirty.add("ram"); showRam(+e.target.value, "slider"); };
+  $("ps-ram").onchange = (e) => saveRam(+e.target.value);
+  $("ps-ram-gb").oninput = (e) => { psDirty.add("ram"); const v = gbToMb(e.target.value); if (v) showRam(v, "box"); };
+  $("ps-ram-gb").onchange = (e) => { const v = gbToMb(e.target.value); if (v) saveRam(v); else showRam(profile().ram_mb); };
+  $("ps-ram-gb").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } };
+  $("ps-ram-presets").onclick = (e) => { const b = e.target.closest("[data-gb]"); if (b) saveRam(+b.dataset.gb * 1024); };
+  for (const [id, key] of [["ps-name", "name"], ["ps-server", "server"], ["ps-renderer", "renderer"]]) {
+    $(id).addEventListener("input", () => psDirty.add(key));
+  }
   $("ps-save").onclick = () => {
     const p = profile();
     const renderer = $("ps-renderer").value;
@@ -1472,7 +1483,9 @@ function wire() {
         renderer: renderer !== p.renderer ? renderer : null,
         joinServer: $("ps-server").value,
       });
+      psDirty.clear();
       upsertProfile(res.profile);
+      renderProfile();
       toast("Profile saved");
       reportToast(res.report, "Renderer updated");
     }).catch(() => {});
@@ -1543,6 +1556,39 @@ function wire() {
     setProgress(null);
     renderProfile();
   });
+}
+
+// ---------- memory (RAM) ----------
+function gbToMb(v) {
+  const n = parseFloat(String(v).replace(",", "."));
+  if (!isFinite(n) || n <= 0) return 0;
+  return Math.min(32768, Math.max(1024, Math.round((n * 1024) / 512) * 512));
+}
+function showRam(v, from) {
+  if (from !== "slider") $("ps-ram").value = v;
+  FX.paintRange($("ps-ram"));
+  if (from !== "box") $("ps-ram-gb").value = +(v / 1024).toFixed(1);
+  $("ps-ram-val").textContent = mb(v);
+  document.querySelectorAll("#ps-ram-presets [data-gb]").forEach((b) => b.classList.toggle("on", +b.dataset.gb * 1024 === v));
+}
+let ramSaving = 0;
+async function saveRam(v) {
+  const p = profile();
+  if (!p) return;
+  showRam(v);
+  const mine = ++ramSaving;
+  try {
+    const res = await call("update_profile", { id: p.id, name: null, ramMb: v, renderer: null, joinServer: null });
+    if (mine !== ramSaving) return; // a newer change is on its way
+    psDirty.delete("ram");
+    upsertProfile(res.profile);
+    renderProfile();
+    const hint = $("ps-ram-hint");
+    hint.textContent = `✓ Saved: ${mb(res.profile.ram_mb)}. Takes effect the next time you press Play.`;
+    hint.classList.add("saved");
+    clearTimeout(saveRam.t);
+    saveRam.t = setTimeout(() => { hint.textContent = "Saves right away. Takes effect the next time you press Play."; hint.classList.remove("saved"); }, 3500);
+  } catch {}
 }
 
 // ---------- start ----------
