@@ -165,6 +165,16 @@ pub fn sync_instance(info: &PrismInfo, paths: &Paths, profile: &Profile, java: &
         jvm = jvm.join(" "),
         java = java.to_string_lossy().replace('\\', "/"),
     );
+    // Keep Prism's own playtime counters when we rewrite the file.
+    let mut cfg = cfg;
+    if let Ok(old) = std::fs::read_to_string(dir.join("instance.cfg")) {
+        for line in old.lines() {
+            if ["totalTimePlayed=", "lastTimePlayed=", "lastLaunchTime="].iter().any(|k| line.starts_with(k)) {
+                cfg.push_str(line.trim_end());
+                cfg.push('\n');
+            }
+        }
+    }
     std::fs::write(dir.join("instance.cfg"), cfg)?;
     add_to_group(&info.instances_dir, &id);
     Ok(id)
@@ -293,6 +303,14 @@ pub fn remove_instance(info: &PrismInfo, profile_id: &str) -> Result<()> {
 }
 
 /// Starts the instance through Prism. Prism signs in and starts the game.
+/// Seconds Prism has counted for this profile's instance (its `totalTimePlayed`).
+pub fn played_seconds(info: &PrismInfo, profile: &Profile) -> u64 {
+    std::fs::read_to_string(info.instances_dir.join(instance_id(profile)).join("instance.cfg"))
+        .ok()
+        .and_then(|c| c.lines().find_map(|l| l.strip_prefix("totalTimePlayed=").and_then(|v| v.trim().parse().ok())))
+        .unwrap_or(0)
+}
+
 /// Opens Prism's main window, e.g. so you can add another Microsoft account there.
 pub fn open(info: &PrismInfo) -> Result<()> {
     std::process::Command::new(&info.exe)
@@ -352,6 +370,12 @@ mod tests {
         let inst = info.instances_dir.join(&id);
         assert_eq!(std::fs::read_to_string(inst.join(".minecraft/options.txt")).unwrap(), "fov:0.5");
         let cfg = std::fs::read_to_string(inst.join("instance.cfg")).unwrap();
+        // Prism's playtime survives a re-sync.
+        std::fs::write(inst.join("instance.cfg"), format!("{cfg}totalTimePlayed=3725\nlastTimePlayed=60\n")).unwrap();
+        sync_instance(&info, &paths, &p, Path::new("C:/java/bin/javaw.exe"), &Settings::default()).unwrap();
+        assert_eq!(played_seconds(&info, &p), 3725);
+        let cfg = std::fs::read_to_string(inst.join("instance.cfg")).unwrap();
+        assert_eq!(cfg.matches("totalTimePlayed=").count(), 1);
         assert!(cfg.contains("MaxMemAlloc=6144") && cfg.contains("JavaPath=C:/java/bin/javaw.exe") && cfg.contains("UseG1GC"));
         let pack: Value = serde_json::from_slice(&std::fs::read(inst.join("mmc-pack.json")).unwrap()).unwrap();
         assert_eq!(pack["components"][2]["version"], "0.17.3");

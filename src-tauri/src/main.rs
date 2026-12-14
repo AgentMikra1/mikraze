@@ -77,6 +77,8 @@ struct Bootstrap {
     prism: Option<PrismInfo>,
     version: String,
     activation: activation::Status,
+    /// Seconds played per profile id (Mikraze's count + Prism's).
+    playtime: std::collections::HashMap<String, u64>,
 }
 
 #[derive(Serialize)]
@@ -97,7 +99,17 @@ fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
         prism: prism::detect(&Settings::load(&state.paths).prism_exe),
         version: env!("CARGO_PKG_VERSION").to_string(),
         activation: activation::status(&state.paths),
+        playtime: playtimes(state.clone()),
     }
+}
+
+#[tauri::command]
+fn playtimes(state: State<'_, AppState>) -> std::collections::HashMap<String, u64> {
+    let prism = prism::detect(&Settings::load(&state.paths).prism_exe);
+    profiles::list(&state.paths)
+        .iter()
+        .map(|p| (p.id.clone(), mikraze_core::playtime::total(p, prism.as_ref())))
+        .collect()
 }
 
 #[tauri::command]
@@ -497,6 +509,7 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     let log_file = state.paths.game_dir(&profile_id).join("logs").join("launcher-output.log");
     let output = if settings.after_launch == AfterLaunch::Close { Output::File(log_file) } else { Output::Piped };
     let mut child = launch::spawn(&state.paths, &profile, &java, &args, output).map_err(err)?;
+    let started = mikraze_core::now_secs();
     state.running.lock().unwrap().insert(profile_id.clone());
     let _ = app.emit("game-state", GameState { profile_id: profile_id.clone(), running: true, exit_code: None });
 
@@ -504,6 +517,7 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     match settings.after_launch {
         AfterLaunch::Close => {
             // The game keeps running on its own; quitting frees all of the launcher's memory.
+            mikraze_core::playtime::start_unwatched(&state.paths, &profile_id, started);
             let app2 = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(800)).await;
@@ -540,6 +554,8 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         let code = child.wait().await.ok().and_then(|s| s.code());
         if let Some(st) = app2.try_state::<AppState>() {
             st.running.lock().unwrap().remove(&id);
+            let _guard = st.edit_lock.lock().await;
+            mikraze_core::playtime::add(&st.paths, &id, mikraze_core::now_secs().saturating_sub(started));
         }
         if let Some(w) = app2.get_webview_window("main") {
             let _ = w.show();
@@ -892,6 +908,7 @@ fn main() {
                 running: Mutex::new(HashSet::new()),
                 sources: Mutex::new(Vec::new()),
             };
+            mikraze_core::playtime::settle_unwatched(&state.paths);
             app.manage(state);
             // Set the window/taskbar icon explicitly. With a frameless window Windows sometimes
             // shows a blank page in the taskbar after an in-place update otherwise.
@@ -926,6 +943,7 @@ fn main() {
             remove_account,
             select_account,
             open_prism_accounts,
+            playtimes,
             account_skins,
             launch_game,
             prism_status,

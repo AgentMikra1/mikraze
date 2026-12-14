@@ -92,6 +92,9 @@ pub struct Profile {
     /// The user removed the Mikraze HUD mod from this profile, so don't add it back.
     #[serde(default)]
     pub hud_opt_out: bool,
+    /// Seconds played when the game was started directly by Mikraze (Prism keeps its own count).
+    #[serde(default)]
+    pub play_seconds: u64,
 }
 
 impl Profile {
@@ -108,6 +111,7 @@ impl Profile {
             content: vec![],
             join_server: String::new(),
             hud_opt_out: false,
+            play_seconds: 0,
         }
     }
 

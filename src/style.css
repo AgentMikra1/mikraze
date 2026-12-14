@@ -1,8 +1,9 @@
 /* ============ MIKRAZE — one theme: blaze ============ */
-@font-face { font-family: "Chakra Petch"; font-weight: 600; src: url(fonts/chakra-petch-latin-600-normal.woff2) format("woff2"); font-display: block; }
-@font-face { font-family: "Chakra Petch"; font-weight: 700; src: url(fonts/chakra-petch-latin-700-normal.woff2) format("woff2"); font-display: block; }
-@font-face { font-family: "Inter"; font-weight: 100 900; src: url(fonts/inter-latin-wght-normal.woff2) format("woff2"); font-display: block; }
-
+/* Exo 2: sporty, slightly italic-friendly display font for titles and labels.
+   Outfit: round, open body font that's easy to read on dark backgrounds. Both variable, bundled offline. */
+@font-face { font-family: "Exo 2"; font-weight: 100 900; font-style: normal; src: url(fonts/exo-2-latin-wght-normal.woff2) format("woff2"); font-display: block; }
+@font-face { font-family: "Exo 2"; font-weight: 100 900; font-style: italic; src: url(fonts/exo-2-latin-wght-italic.woff2) format("woff2"); font-display: block; }
+@font-face { font-family: "Outfit"; font-weight: 100 900; src: url(fonts/outfit-latin-wght-normal.woff2) format("woff2"); font-display: block; }
 :root {
   --void: #07060a;
   --ash: #100d12;
@@ -20,7 +21,8 @@
   --fire-wide: linear-gradient(110deg, #ff2d55, #ff5a1f, #ffc23d, #ff5a1f, #ff2d55);
   --glow: 0 0 24px rgba(255, 90, 31, .45), 0 0 60px rgba(255, 45, 85, .25);
   --radius: 14px;
-  --head: "Chakra Petch", "Segoe UI", sans-serif;
+  --head: "Exo 2", "Segoe UI", sans-serif;
+  --body: "Outfit", "Segoe UI", system-ui, sans-serif;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -28,9 +30,12 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 body {
   background: var(--void);
   color: var(--text);
-  font: 14px/1.5 "Inter", "Segoe UI", system-ui, sans-serif;
+  font: 400 14.5px/1.55 var(--body);
+  letter-spacing: .01em;
   user-select: none;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern", "liga";
 }
 input, select, textarea, code, .log { user-select: text; }
 .hidden { display: none !important; }
@@ -753,3 +758,32 @@ dialog:focus, dialog:focus-visible { outline: none; }
 .upd-check.ok { color: #7cf0a4; border-color: rgba(124, 240, 164, .35); }
 .upd-check.has { color: #1a0606; background: var(--fire); border-color: transparent; box-shadow: var(--glow); animation: upd-pulse 1.8s ease-in-out infinite; }
 @keyframes upd-pulse { 50% { box-shadow: 0 0 30px rgba(255, 90, 31, .7), 0 0 70px rgba(255, 45, 85, .35); } }
+
+/* ---- flashier type (v0.8.2) ---- */
+/* Big titles: heavy italic Exo 2 with a flowing fire gradient and a soft glow. */
+.splash-word, .word, .empty h1, .hero-name, .play-label, dialog h2, .rp-title, .lock h1, .bb-title, .rv-name {
+  font-style: italic; font-weight: 800;
+}
+.splash-word, .word { font-weight: 900; }
+.hero-name {
+  background: linear-gradient(100deg, #ffffff 0%, #ffe3cf 45%, #ffb07a 70%, #ffffff 100%); background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: flow 9s linear infinite; filter: drop-shadow(0 0 18px rgba(255, 90, 31, .35));
+}
+.empty h1, dialog h2, .rp-title, .bb-title, .lock h1 { filter: drop-shadow(0 0 14px rgba(255, 90, 31, .45)); }
+.play-label { font-weight: 900; text-shadow: 0 1px 0 rgba(255, 255, 255, .35); }
+/* Labels and buttons: a touch bolder so the thinner Exo 2 strokes stay crisp. */
+.eyebrow, legend, .lock-label, .imp-launcher, .rail-head, .acc-title, .badge, .via { font-weight: 700; }
+.tabs button, .seg button, .rail-settings, .btn, .pcard .pname, .card .title, .acc-info b { font-weight: 700; }
+.pcard .pname { letter-spacing: .02em; }
+.ver { font-style: italic; font-weight: 800; }
+/* Body text: Outfit reads best a little lighter on the dark glass. */
+.hint, .acc-note, .psub, .card .desc, .card .sub { font-weight: 400; letter-spacing: .015em; }
+input, select, textarea { font-family: var(--body); }
+
+/* ---- playtime ---- */
+.chip-play b { font-variant-numeric: tabular-nums; }
+.chip-play.live { border-color: rgba(124, 240, 164, .4); color: #b9f7cf; box-shadow: 0 0 14px rgba(124, 240, 164, .15); }
+.pplay { font-size: 11px; color: var(--dim); white-space: nowrap; margin-top: 1px; }
+.pcard.active .pplay { color: var(--muted); }
+.psub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -25,6 +25,8 @@ const state = {
   rp: { kind: "all", source: "", q: "" },
   versions: null, // Fabric-supported Minecraft versions (for import)
   prism: null, // Prism Launcher info, when installed
+  playtime: {}, // profile id -> seconds played
+  runStart: {}, // profile id -> ms when the current session started (live counter)
   skins: {}, // "local:<uuid>" / "prism:<name>" -> { data_url, default_name }
 };
 
@@ -72,6 +74,29 @@ function reportToast(report, label) {
   if (added || skipped) toast(added ? `${label}: added ${added}` : label, skipped ? `Skipped: ${skipped}` : report.installed.join(", "));
 }
 
+// Playtime: saved seconds + the session that's running right now.
+function playSecs(id) {
+  const live = state.runStart[id] ? (Date.now() - state.runStart[id]) / 1000 : 0;
+  return (state.playtime[id] || 0) + live;
+}
+function fmtPlay(sec, long = false) {
+  sec = Math.floor(sec);
+  if (sec < 60) return long ? "Not played yet" : "0m";
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  if (h >= 100) return `${h}h`;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+async function refreshPlaytime() {
+  try { state.playtime = await call("playtimes", {}, { quiet: true }); } catch { return; }
+  updatePlayChips();
+}
+function updatePlayChips() {
+  document.querySelectorAll("[data-play]").forEach((el) => {
+    const s = playSecs(el.dataset.play);
+    el.textContent = el.dataset.long ? fmtPlay(s, true) : fmtPlay(s);
+  });
+}
+
 const profile = () => state.profiles.find((p) => p.id === state.current);
 
 function upsertProfile(p) {
@@ -97,7 +122,8 @@ function renderSidebar() {
         <span class="ver">${esc(p.mc_version)}</span>
         <span class="pinfo">
           <span class="pname">${esc(p.name)}</span>
-          <span class="psub">${state.running.has(p.id) ? '<span class="live">● In game</span>' : `${usesVulkan(p) ? "Vulkan" : "OpenGL"} · ${p.content.filter((c) => c.kind === "mod").length} mods`}</span>
+          <span class="psub">${state.running.has(p.id) ? `<span class="live">● In game · <span data-play="${p.id}"></span></span>` : `${usesVulkan(p) ? "Vulkan" : "OpenGL"} · ${p.content.filter((c) => c.kind === "mod").length} mods`}</span>
+          ${playSecs(p.id) >= 60 && !state.running.has(p.id) ? `<span class="pplay">⏱ <span data-play="${p.id}"></span>&nbsp;played</span>` : ""}
         </span>
       </button>`)
     .join("");
@@ -108,6 +134,7 @@ function renderSidebar() {
   $("replays-view").classList.toggle("hidden", onProfiles);
   $("replays-btn").classList.toggle("active", !onProfiles);
   if (!onProfiles) document.querySelectorAll(".pcard.active").forEach((c) => c.classList.remove("active"));
+  updatePlayChips();
 }
 
 // ---------- accounts ----------
@@ -285,10 +312,12 @@ function renderProfile() {
     `<span class="chip"><b data-count="${mods.length}">${mods.length}</b> mods</span>`,
     `<span class="chip ${boosts ? "" : "chip-cta"}" ${boosts ? "" : 'data-action="boost" title="Add the Mikraze boost mods"'}>🔥 <b data-count="${boosts}">${boosts}</b> boosts${boosts ? "" : " · add"}</span>`,
     `<span class="chip"><b>${mb(p.ram_mb)}</b> RAM</span>`,
+    `<span class="chip chip-play ${state.running.has(p.id) ? "live" : ""}" title="Time played on this profile (Mikraze + Prism)">⏱ <b data-play="${p.id}" data-long="1"></b>${playSecs(p.id) >= 60 ? " played" : ""}</span>`,
   ];
   const meta = $("p-meta");
   const changed = meta.dataset.pid !== p.id;
   meta.innerHTML = chips.map((c, i) => c.replace('class="chip', `style="--i:${i}" class="chip`)).join("");
+  updatePlayChips();
   if (changed) {
     meta.dataset.pid = p.id;
     meta.querySelectorAll("[data-count]").forEach((el) => FX.countUp(el, +el.dataset.count));
@@ -1502,9 +1531,13 @@ function wire() {
   });
   listen("game-state", (e) => {
     const { profile_id, running, exit_code } = e.payload;
-    if (running) state.running.add(profile_id);
+    if (running) { state.running.add(profile_id); state.runStart[profile_id] = Date.now(); }
     else {
       state.running.delete(profile_id);
+      // Fold the live session into the saved number right away; the backend saved it too.
+      if (state.runStart[profile_id]) state.playtime[profile_id] = playSecs(profile_id);
+      delete state.runStart[profile_id];
+      setTimeout(refreshPlaytime, 1500);
       if (exit_code && exit_code !== 0) toast("The game crashed", `Exit code ${exit_code}. Check the Game log tab.`, true);
     }
     setProgress(null);
@@ -1522,6 +1555,9 @@ function wire() {
   state.vulkan = b.vulkan;
   state.perfMods = b.perf_mods;
   state.prism = b.prism;
+  state.playtime = b.playtime || {};
+  setInterval(() => { if (state.running.size) updatePlayChips(); }, 15000);
+  window.addEventListener("focus", refreshPlaytime);
   loadSkins();
   renderActivation(b.activation);
   $("st-dir").textContent = b.data_dir;

@@ -12,6 +12,7 @@ pub mod mojang;
 pub mod net;
 pub mod paths;
 pub mod perf;
+pub mod playtime;
 pub mod prism;
 pub mod profiles;
 pub mod replays;
