@@ -91,6 +91,7 @@ fn launcher_roots() -> Vec<(&'static str, PathBuf, RootKind)> {
         out.push(("CurseForge", h.join("curseforge").join("minecraft").join("Instances"), RootKind::Instances));
         out.push(("Minecraft Launcher / Lunar / Feather / Badlion", h.join(".minecraft"), RootKind::Single));
     }
+    out.extend(dawn_feather_roots(home.as_ref(), appdata.as_ref()));
     out
 }
 
@@ -98,6 +99,112 @@ fn launcher_roots() -> Vec<(&'static str, PathBuf, RootKind)> {
 enum RootKind {
     Single,
     Instances,
+    /// Layout unknown (Dawn / Feather): search a few levels down for game folders.
+    Deep,
+}
+
+/// Dawn (formerly Feather) doesn't document where it keeps profiles, so look for any folder in
+/// AppData (Roaming and Local), the home folder and .minecraft whose name mentions it.
+fn dawn_feather_roots(home: Option<&PathBuf>, appdata: Option<&PathBuf>) -> Vec<(&'static str, PathBuf, RootKind)> {
+    let mut parents: Vec<PathBuf> = vec![];
+    parents.extend(appdata.cloned());
+    parents.extend(env_dir("LOCALAPPDATA"));
+    parents.extend(home.cloned());
+    if let Some(h) = home {
+        parents.push(h.join("AppData").join("Roaming").join(".minecraft"));
+    }
+    if let Some(a) = appdata {
+        parents.push(a.join(".minecraft"));
+        parents.push(a.join("minecraft"));
+    }
+    let mut out = vec![];
+    for parent in parents {
+        let Ok(rd) = std::fs::read_dir(&parent) else { continue };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if !e.path().is_dir() {
+                continue;
+            }
+            // "Dawn Launcher" is an unrelated app launcher; skip it.
+            if n.contains("dawn") && !n.starts_with("dawn launcher") {
+                out.push(("Dawn", e.path(), RootKind::Deep));
+            } else if n.contains("feather") {
+                out.push(("Feather", e.path(), RootKind::Deep));
+            }
+        }
+    }
+    out
+}
+
+/// Folders inside launcher data that never hold profiles (caches, Java, shared game files).
+const SKIP_DIRS: &[&str] = &[
+    "cache", "caches", "code cache", "gpucache", "dawncache", "grshadercache", "shadercache", "blob_storage", "local storage",
+    "session storage", "indexeddb", "service worker", "crashpad", "logs", "log", "runtime", "runtimes", "java", "jre", "jdk",
+    "assets", "libraries", "versions", "natives", "node_modules", "updates", "updater", "temp", "tmp", "webstorage", "network",
+    "dictionaries", "sentry", "partitions", "shared_proto_db", "databases", "crashes", "crash-reports",
+];
+
+fn generic_name(n: &str) -> bool {
+    let l = n.to_lowercase();
+    ["game", "minecraft", ".minecraft", "instance", "data", "profile", "gamedir", "game-dir", "files"].contains(&l.as_str())
+        || (l.len() >= 6 && l.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+}
+
+/// Profiles found by the deep search often sit in folders named "game" or an id: take the name
+/// (and version) from a json next to them, or from the folder around them.
+fn name_from_surroundings(s: &mut Source, dir: &Path) {
+    if !generic_name(&s.name) {
+        return;
+    }
+    let mut cur = dir.parent();
+    for _ in 0..2 {
+        let Some(p) = cur else { break };
+        let jsons: Vec<PathBuf> = std::fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|f| f.extension().map(|x| x == "json").unwrap_or(false) && std::fs::metadata(f).map(|m| m.len() < 512 * 1024).unwrap_or(false))
+            .take(8)
+            .collect();
+        for f in jsons {
+            if let Some(v) = read_json(&f) {
+                if let Some(n) = find_str(&v, &["name", "displayName", "title"]).filter(|n| !n.is_empty() && !generic_name(n)) {
+                    s.name = n;
+                    s.mc_version = s.mc_version.take().or_else(|| find_version(&v));
+                    s.loader = s.loader.take().or_else(|| find_loader(&v));
+                    return;
+                }
+            }
+        }
+        let pn = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !pn.is_empty() && !generic_name(&pn) && !["profiles", "instances", "data"].contains(&pn.to_lowercase().as_str()) {
+            s.name = pn;
+            return;
+        }
+        cur = p.parent();
+    }
+}
+
+/// Searches up to `depth` levels for game folders; doesn't look inside a game folder it found.
+fn scan_deep(launcher: &str, root: &Path, depth: u32, out: &mut Vec<Source>) {
+    if let Some(mut s) = inspect(launcher, root) {
+        name_from_surroundings(&mut s, root);
+        out.push(s);
+        return;
+    }
+    if depth == 0 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(root) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        if !p.is_dir() || SKIP_DIRS.contains(&n.as_str()) || e.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
+            continue;
+        }
+        scan_deep(launcher, &p, depth - 1, out);
+    }
 }
 
 /// Finds every instance from every known launcher.
@@ -110,6 +217,12 @@ pub fn scan_all() -> Vec<Source> {
         match kind {
             RootKind::Single => out.extend(inspect(launcher, &root)),
             RootKind::Instances => out.extend(scan_instances_dir(launcher, &root)),
+            RootKind::Deep => {
+                let mut found = vec![];
+                scan_deep(launcher, &root, 4, &mut found);
+                found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                out.extend(found);
+            }
         }
     }
     dedupe(out)
@@ -131,7 +244,11 @@ pub fn scan_folder(dir: &Path) -> Vec<Source> {
             return v;
         }
     }
-    vec![]
+    // Unknown layout (e.g. Dawn's data folder): look a few levels deeper.
+    let mut deep = vec![];
+    scan_deep("Folder", dir, 4, &mut deep);
+    deep.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dedupe(deep)
 }
 
 fn dedupe(v: Vec<Source>) -> Vec<Source> {
@@ -710,6 +827,31 @@ mod tests {
         assert_eq!(c[0].mc_version.as_deref(), Some("1.20.1"));
         assert_eq!(c[0].loader.as_deref(), Some("forge"));
         assert_eq!(c[0].counts.resourcepacks, 1);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn finds_dawn_profiles_deep_inside_its_data_folder() {
+        let tmp = std::env::temp_dir().join(format!("mkz-dawn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let root = tmp.join(".dawn");
+        touch(&root.join("Cache/Cache_Data/options.txt")); // a cache folder is never a profile
+        touch(&root.join("data/profiles/3f2a9c/game/mods/sodium.jar"));
+        touch(&root.join("data/profiles/3f2a9c/game/options.txt"));
+        touch(&root.join("data/profiles/77b1/game/saves/World/level.dat"));
+        std::fs::write(root.join("data/profiles/3f2a9c/profile.json"), r#"{"name":"PvP 1.21","gameVersion":"1.21.11","loader":"fabric"}"#).unwrap();
+        std::fs::create_dir_all(root.join("data/profiles/Survival/game/mods")).unwrap();
+        let mut found = vec![];
+        scan_deep("Dawn", &root, 4, &mut found);
+        assert_eq!(found.len(), 3, "{found:?}");
+        let mut names: Vec<_> = found.iter().map(|s| s.name.clone()).collect();
+        names.sort();
+        assert!(names.contains(&"PvP 1.21".to_string()) && names.contains(&"Survival".to_string()), "{names:?}");
+        assert_eq!(found.iter().find(|s| s.name == "PvP 1.21").unwrap().mc_version.as_deref(), Some("1.21.11"));
+        assert!(found.iter().all(|s| s.launcher == "Dawn" && s.game_dir.ends_with("game")));
+        assert_eq!(found.iter().map(|s| s.counts.mods).sum::<u32>(), 1);
+        // Browsing to the data folder by hand finds the same profiles.
+        assert_eq!(scan_folder(&root).len(), 3);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
