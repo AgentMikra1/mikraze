@@ -52,6 +52,7 @@
       <button id="ub-btn" class="btn hot small">Update now</button>
     </div>
     <div class="title-right">
+      <button id="upd-check" class="upd-check" title="Check for updates"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg><span>Check for updates</span></button>
       <div id="vulkan-pill" class="pill"></div>
       <div class="account" id="account-area">
         <button id="account-btn" class="account-btn">
@@ -326,6 +327,23 @@
       <h2 class="hot-text">Sign in with Microsoft</h2>
       <div id="login-body"><p>Getting a code…</p></div>
       <div class="row end"><button value="cancel" class="btn ghost">Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-online">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Add online account</h2>
+      <p class="hint" id="on-intro">Online accounts sign in through Prism Launcher. Mikraze only reads the account's name and skin, never its login.</p>
+      <ol class="on-steps" id="on-steps">
+        <li><b>Prism is opening.</b> Bring its window to the front.</li>
+        <li>Top right in Prism: click your <b>account</b> button → <b>Manage Accounts…</b></li>
+        <li>Click <b>Add Microsoft</b> and sign in with the other account in your browser.</li>
+      </ol>
+      <div class="on-wait" id="on-wait"><span class="on-spinner"></span><span id="on-wait-text">Waiting for the new account in Prism…</span></div>
+      <div class="row end">
+        <button value="cancel" class="btn ghost" id="on-cancel">Close</button>
+        <button type="button" class="btn ghost" id="on-reopen">Open Prism again</button>
+      </div>
     </form>
   </dialog>
 

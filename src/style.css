@@ -731,3 +731,25 @@ dialog:focus, dialog:focus-visible { outline: none; }
 #browse-results > .hint { overflow-wrap: anywhere; grid-column: 1 / -1; }
 
 .list-head { margin: 22px 0 4px; font: 700 15px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--ember); }
+
+/* ---- add online account ---- */
+#dlg-online { max-width: 470px; }
+.on-steps { margin: 4px 0 14px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--text); font-size: 13.5px; line-height: 1.45; }
+.on-steps li::marker { color: var(--ember); font: 700 13px var(--head); }
+.on-steps b { color: var(--gold); font-weight: 600; }
+.on-wait { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 90, 31, .08); border: 1px solid var(--edge); font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.on-wait.done { background: rgba(124, 240, 164, .1); border-color: rgba(124, 240, 164, .35); color: #b9f7cf; }
+.on-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 194, 61, .25); border-top-color: var(--gold); animation: spin .8s linear infinite; flex: none; }
+.on-wait.done .on-spinner { animation: none; border-color: #7cf0a4; background: #7cf0a4; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- check for updates (title bar) ---- */
+.upd-check { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px 0 9px; border-radius: 999px; cursor: pointer;
+  background: rgba(0, 0, 0, .35); border: 1px solid var(--edge); color: var(--muted); font: 600 11px var(--head); letter-spacing: .06em; text-transform: uppercase;
+  transition: border-color .2s, color .2s, box-shadow .2s; }
+.upd-check:hover { border-color: var(--edge-hot); color: var(--text); box-shadow: var(--glow); }
+.upd-check svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.upd-check.busy svg { animation: spin .8s linear infinite; }
+.upd-check.ok { color: #7cf0a4; border-color: rgba(124, 240, 164, .35); }
+.upd-check.has { color: #1a0606; background: var(--fire); border-color: transparent; box-shadow: var(--glow); animation: upd-pulse 1.8s ease-in-out infinite; }
+@keyframes upd-pulse { 50% { box-shadow: 0 0 30px rgba(255, 90, 31, .7), 0 0 70px rgba(255, 45, 85, .35); } }

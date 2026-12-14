@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "mikraze"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "mikraze-core",
  "serde",
@@ -2245,11 +2245,12 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "mikraze-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "anyhow",
  "ash",

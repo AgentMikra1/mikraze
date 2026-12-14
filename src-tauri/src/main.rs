@@ -349,6 +349,24 @@ fn select_account(state: State<'_, AppState>, source: String, id: String) -> Res
     Ok(AccountsState { accounts: AccountStore::load(&state.paths).info(), settings, prism })
 }
 
+/// "Add online account": opens Prism so you can sign in to Microsoft there (Mikraze has no
+/// Microsoft login of its own). Returns false when Prism isn't installed.
+#[tauri::command]
+fn open_prism_accounts(app: AppHandle, state: State<'_, AppState>) -> Res<bool> {
+    let settings = Settings::load(&state.paths);
+    match prism::detect(&settings.prism_exe) {
+        Some(info) => {
+            prism::open(&info).map_err(err)?;
+            Ok(true)
+        }
+        None => {
+            use tauri_plugin_opener::OpenerExt;
+            let _ = app.opener().open_url("https://prismlauncher.org/download/", None::<&str>);
+            Ok(false)
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct SkinEntry {
     /// "local:<uuid>" or "prism:<name>"
@@ -825,7 +843,40 @@ async fn codes_admin(state: State<'_, AppState>, action: String, body: Option<se
     activation::admin(&state.net, &action, body.unwrap_or_else(|| serde_json::json!({}))).await.map_err(err)
 }
 
+/// Windows: tie the window to the Start Menu shortcut (same AppUserModelID the installer gives it),
+/// so the taskbar uses the shortcut's icon and pins correctly.
+#[cfg(windows)]
+fn set_app_user_model_id() {
+    let id: Vec<u16> = "dev.mikraze.launcher\0".encode_utf16().collect();
+    unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr());
+    }
+}
+
+/// Windows keeps a cache of program icons. After an update replaces mikraze.exe, that cache can keep
+/// a broken (blank) icon. Once per new version, ask Windows to reload icons.
+#[cfg(windows)]
+fn refresh_icon_cache_after_update(data_dir: &std::path::Path) {
+    let marker = data_dir.join("icon-refreshed-for.txt");
+    let version = env!("CARGO_PKG_VERSION");
+    if std::fs::read_to_string(&marker).map(|v| v.trim() == version).unwrap_or(false) {
+        return;
+    }
+    unsafe {
+        use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        SHChangeNotify(SHCNE_ASSOCCHANGED as _, SHCNF_IDLIST as _, std::ptr::null(), std::ptr::null());
+    }
+    // Same thing Windows' own tools use to rebuild the icon cache for the current user.
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("ie4uinit.exe").arg("-show").creation_flags(0x0800_0000).spawn();
+    }
+    let _ = std::fs::write(marker, version);
+}
+
 fn main() {
+    #[cfg(windows)]
+    set_app_user_model_id();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -849,6 +900,8 @@ fn main() {
                     let _ = w.set_icon(icon);
                 }
             }
+            #[cfg(windows)]
+            refresh_icon_cache_after_update(&app.state::<AppState>().paths.root);
             watch_activation(app.handle().clone());
             Ok(())
         })
@@ -872,6 +925,7 @@ fn main() {
             set_active_account,
             remove_account,
             select_account,
+            open_prism_accounts,
             account_skins,
             launch_game,
             prism_status,

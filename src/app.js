@@ -114,7 +114,7 @@ function renderSidebar() {
 // Every account the switcher can pick: Prism accounts (online) and Mikraze's own.
 function allAccounts() {
   const out = [];
-  for (const p of state.prism?.profiles || []) out.push({ key: "prism:" + p.name, source: "prism", id: p.name, name: p.name, label: "Online · Prism" });
+  for (const p of state.prism?.profiles || []) out.push({ key: "prism:" + p.name, source: "prism", id: p.name, name: p.name, label: p.offline ? "Offline · Prism" : "Online · Prism", online: !p.offline });
   for (const a of state.accounts) out.push({ key: "local:" + a.uuid, source: "local", id: a.uuid, name: a.name, label: a.kind === "microsoft" ? "Microsoft" : "Offline" });
   return out;
 }
@@ -187,19 +187,18 @@ function renderAccount() {
     const on = cur && a.key === cur.key;
     return `<div class="acc-card ${on ? "on" : ""}" data-pick="${esc(a.key)}" role="button" tabindex="0">
         <span class="acc-head">${head(a.key)}</span>
-        <span class="acc-info"><b>${esc(a.name)}</b><small class="${a.source}">${a.label}</small></span>
+        <span class="acc-info"><b>${esc(a.name)}</b><small class="${a.online ? "prism" : ""}">${a.label}</small></span>
         ${on ? '<span class="acc-check">✓</span>' : ""}
         ${a.source === "local" ? `<button class="acc-x" data-remove-acc="${esc(a.id)}" title="Remove ${esc(a.name)}">✕</button>` : ""}
       </div>`;
   };
-  const prismNote = state.prism
-    ? ""
-    : '<div class="acc-note">Online play: install Prism Launcher and log in there. Its accounts show up here.</div>';
+  const prismNote = "";
   $("account-menu").innerHTML =
     `<div class="acc-title">Accounts <span>${list.length}</span></div>` +
     (list.length ? `<div class="acc-list">${list.map(card).join("")}</div>` : '<div class="acc-note">No accounts yet.</div>') +
     prismNote +
     '<div class="sep"></div>' +
+    `<button data-acc-action="online"><span>＋ Add online account</span><span class="tag">Microsoft</span></button>` +
     `<button data-acc-action="offline"><span>＋ Add offline account</span></button>` +
     (state.prism ? `<button data-acc-action="refresh"><span>↻ Refresh Prism accounts</span></button>` : "");
   paintHeads();
@@ -208,6 +207,42 @@ function renderAccount() {
   pill.textContent = state.vulkan ? "Vulkan ready" : "OpenGL mode";
   pill.title = state.vulkan ? "Your GPU supports Vulkan 1.2" : "Your GPU/driver doesn't report Vulkan 1.2";
   pill.classList.toggle("ok", state.vulkan);
+}
+
+// "Add online account": open Prism, then wait for a new account to appear in it and switch to it.
+let onlineWatch = null;
+async function addOnlineAccount() {
+  const dlg = $("dlg-online");
+  const before = new Set(state.prism?.accounts || []);
+  const wait = $("on-wait");
+  wait.classList.remove("done");
+  const opened = await call("open_prism_accounts", {}).catch(() => null);
+  if (opened === null) return;
+  $("on-steps").classList.toggle("hidden", !opened);
+  $("on-reopen").classList.toggle("hidden", !opened);
+  $("on-intro").textContent = opened
+    ? "Online accounts sign in through Prism Launcher. Mikraze only reads the account's name and skin, never its login."
+    : "Online accounts sign in through Prism Launcher, and it isn't installed yet. Its download page just opened: install it, sign in once with Add Microsoft, then come back here.";
+  $("on-wait-text").textContent = opened ? "Waiting for the new account in Prism…" : "Waiting for Prism to be installed…";
+  if (!dlg.open) dlg.showModal();
+  clearInterval(onlineWatch);
+  const started = Date.now();
+  onlineWatch = setInterval(async () => {
+    if (!dlg.open || Date.now() - started > 15 * 60 * 1000) { clearInterval(onlineWatch); return; }
+    const p = await call("prism_status", { exe: null }, { quiet: true }).catch(() => null);
+    if (!p) return;
+    const added = p.accounts.find((a) => !before.has(a));
+    if (!added) return;
+    clearInterval(onlineWatch);
+    state.prism = p;
+    wait.classList.add("done");
+    $("on-wait-text").textContent = `Added ${added}! Switching to it…`;
+    await loadSkins();
+    setTimeout(async () => {
+      dlg.close();
+      await switchAccount("prism:" + added, null);
+    }, 900);
+  }, 2000);
 }
 
 async function switchAccount(key, cardEl) {
@@ -747,13 +782,35 @@ async function tryActivate() {
 }
 
 // ---------- self-update ----------
+// Checks on start, every 10 minutes and when you come back to the window, so a new version
+// shows up without restarting Mikraze. "Update now" installs it and restarts by itself.
+let lastUpdateCheck = 0, updateReady = null;
 async function checkForUpdate(manual = false) {
+  const btn = $("upd-check");
+  if (!manual && (updateReady || Date.now() - lastUpdateCheck < 60_000)) return;
+  lastUpdateCheck = Date.now();
+  if (manual) { btn.classList.remove("ok"); btn.classList.add("busy"); btn.querySelector("span").textContent = "Checking…"; }
   let info;
   try {
     info = await call("check_update", {}, { quiet: true });
   } catch (e) {
-    if (manual) $("st-update-status").textContent = "· couldn't check (offline?)";
+    if (manual) {
+      $("st-update-status").textContent = "· couldn't check (offline?)";
+      btn.classList.remove("busy"); btn.querySelector("span").textContent = "Check for updates";
+      toast("Couldn't check for updates", "Are you online? Try again in a moment.", true);
+    }
     return;
+  }
+  btn.classList.remove("busy");
+  if (info?.configured && info.available) {
+    updateReady = info.version;
+    btn.classList.add("has");
+    btn.querySelector("span").textContent = `Update to v${info.version}`;
+    btn.title = "A new version is ready: click to install (Mikraze restarts by itself)";
+  } else if (manual) {
+    btn.classList.add("ok");
+    btn.querySelector("span").textContent = info?.configured ? "Up to date ✓" : "Updates off (dev build)";
+    setTimeout(() => { btn.classList.remove("ok"); if (!updateReady) btn.querySelector("span").textContent = "Check for updates"; }, 4000);
   }
   if (!info || !info.configured) {
     if (manual) $("st-update-status").textContent = "· in-app updates aren't set up for this build";
@@ -770,6 +827,10 @@ async function checkForUpdate(manual = false) {
 }
 
 async function installUpdate() {
+  if (state.running.size && !(await ask("Update now?", "Minecraft is running. Mikraze closes for a few seconds to install the update and then reopens. The game keeps running, but its log in Mikraze stops for this session. Update now?", "Update now"))) return;
+  $("update-bar").classList.remove("hidden");
+  $("upd-check").classList.add("busy");
+  $("upd-check").querySelector("span").textContent = "Updating…";
   const btn = $("ub-btn");
   btn.disabled = true;
   btn.textContent = "Downloading…";
@@ -1182,6 +1243,9 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  $("upd-check").onclick = () => (updateReady ? installUpdate() : checkForUpdate(true));
+  setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
+  window.addEventListener("focus", () => { if (Date.now() - lastUpdateCheck > 5 * 60 * 1000) checkForUpdate(false); });
   $("st-check-update").onclick = () => { $("st-update-status").textContent = "· checking…"; checkForUpdate(true); };
   listen("update-progress", (e) => {
     const { downloaded, total, done } = e.payload;
@@ -1265,6 +1329,9 @@ function wire() {
       $("account-menu").classList.add("hidden");
       $("off-name").value = "";
       $("dlg-offline").showModal();
+    } else if (act?.dataset.accAction === "online") {
+      $("account-menu").classList.add("hidden");
+      addOnlineAccount();
     } else if (act?.dataset.accAction === "refresh") {
       state.prism = await call("prism_status", {});
       renderAccount();
@@ -1275,6 +1342,8 @@ function wire() {
     const pick = e.target.closest?.("[data-pick]");
     if (pick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); switchAccount(pick.dataset.pick, pick); }
   });
+  $("on-reopen").onclick = () => call("open_prism_accounts", {}).catch(() => {});
+  $("dlg-online").addEventListener("close", () => clearInterval(onlineWatch));
   $("off-add").onclick = async (e) => {
     e.preventDefault();
     try {

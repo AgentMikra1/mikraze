@@ -36,6 +36,8 @@ pub struct PrismProfile {
     pub name: String,
     pub uuid: String,
     pub skin_url: Option<String>,
+    /// Prism's own offline accounts can't join online servers.
+    pub offline: bool,
 }
 
 fn env_path(var: &str) -> Option<PathBuf> {
@@ -113,7 +115,8 @@ fn read_accounts(file: &Path) -> (Vec<PrismProfile>, Option<String>) {
         let Some(name) = a["profile"]["name"].as_str().filter(|n| !n.is_empty()) else { continue };
         let uuid = a["profile"]["id"].as_str().unwrap_or_default().replace('-', "").to_lowercase();
         let skin_url = a["profile"]["skin"]["url"].as_str().filter(|u| !u.is_empty()).map(String::from);
-        names.push(PrismProfile { name: name.to_string(), uuid, skin_url });
+        let offline = a["type"].as_str() == Some("Offline");
+        names.push(PrismProfile { name: name.to_string(), uuid, skin_url, offline });
         if a["active"].as_bool() == Some(true) {
             active = Some(name.to_string());
         }
@@ -290,6 +293,17 @@ pub fn remove_instance(info: &PrismInfo, profile_id: &str) -> Result<()> {
 }
 
 /// Starts the instance through Prism. Prism signs in and starts the game.
+/// Opens Prism's main window, e.g. so you can add another Microsoft account there.
+pub fn open(info: &PrismInfo) -> Result<()> {
+    std::process::Command::new(&info.exe)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| anyhow!("Couldn't start Prism ({}): {e}", info.exe.display()))?;
+    Ok(())
+}
+
 pub fn launch(info: &PrismInfo, instance: &str, account: Option<&str>, server: Option<&str>) -> Result<()> {
     let mut cmd = std::process::Command::new(&info.exe);
     cmd.arg("--launch").arg(instance);
@@ -326,6 +340,7 @@ mod tests {
         assert_eq!(info.profiles[0].uuid, "0f3a6c1d00004000800000000000abcd");
         assert_eq!(info.profiles[0].skin_url.as_deref(), Some("http://textures.minecraft.net/texture/abc"));
         assert_eq!(info.profiles[1].skin_url, None);
+        assert!(!info.profiles[0].offline && info.profiles[1].offline);
         assert_eq!(info.default_account.as_deref(), Some("Mikra"));
 
         let paths = Paths::new(tmp.join("mikraze"));
