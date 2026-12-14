@@ -1,5 +1,6 @@
 //! Modrinth: search for mods and resource packs, and install them (with their required dependencies).
 
+use crate::compat;
 use crate::net::{DlItem, Net};
 use crate::paths::Paths;
 use crate::profiles::{self, ContentEntry, ContentKind, Profile};
@@ -7,7 +8,16 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 
-const API: &str = "https://api.modrinth.com/v2";
+const MODRINTH: &str = "https://api.modrinth.com/v2";
+
+/// Tests can point this at a fake Modrinth.
+fn api() -> String {
+    #[cfg(test)]
+    if let Ok(v) = std::env::var("MIKRAZE_TEST_MODRINTH") {
+        return v;
+    }
+    MODRINTH.to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -92,13 +102,19 @@ fn json_list(items: &[&str]) -> String {
 }
 
 /// Searches Modrinth for things that work with this profile's Minecraft version.
-pub async fn search(net: &Net, kind: ContentKind, query: &str, mc: &str, offset: u64) -> Result<SearchResult> {
+/// `category` narrows mods down to one Modrinth category (e.g. "optimization" for the Performance tab).
+pub async fn search(net: &Net, kind: ContentKind, query: &str, mc: &str, offset: u64, category: Option<&str>) -> Result<SearchResult> {
+    #[allow(non_snake_case)]
+    let API = api();
     let mut facets = vec![
         format!("[\"project_type:{}\"]", kind.project_type()),
         format!("[\"versions:{mc}\"]"),
     ];
     if kind == ContentKind::Mod {
         facets.push("[\"categories:fabric\"]".to_string());
+        if let Some(c) = category.filter(|c| c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')) {
+            facets.push(format!("[\"categories:{c}\"]"));
+        }
     }
     let facets = urlencoding::encode(&format!("[{}]", facets.join(","))).into_owned();
     let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
@@ -111,6 +127,8 @@ pub async fn search(net: &Net, kind: ContentKind, query: &str, mc: &str, offset:
 
 /// Newest version of a project for this Minecraft version (releases preferred over betas).
 pub async fn compatible_version(net: &Net, project: &str, kind: ContentKind, mc: &str) -> Result<Option<Version>> {
+    #[allow(non_snake_case)]
+    let API = api();
     let loaders = match kind {
         ContentKind::Mod => json_list(&["fabric"]),
         ContentKind::ResourcePack => json_list(&["minecraft"]),
@@ -130,7 +148,46 @@ pub async fn compatible_version(net: &Net, project: &str, kind: ContentKind, mc:
 }
 
 async fn version_by_id(net: &Net, id: &str) -> Result<Version> {
+    #[allow(non_snake_case)]
+    let API = api();
     net.get_json(&format!("{API}/version/{id}")).await
+}
+
+/// Imported mods only carry what the import could identify. Fills in what Modrinth says each
+/// of them can't run next to, so new installs can be checked against it.
+async fn fill_incompatible(net: &Net, profile: &mut Profile) {
+    #[allow(non_snake_case)]
+    let API = api();
+    let want: Vec<String> = profile
+        .content
+        .iter()
+        .filter(|c| c.kind == ContentKind::Mod && !c.version_id.is_empty() && !c.project_id.starts_with("local:") && c.incompatible.is_empty())
+        .map(|c| c.version_id.clone())
+        .collect();
+    for chunk in want.chunks(80) {
+        let ids: Vec<&str> = chunk.iter().map(String::as_str).collect();
+        let Ok(versions) = net.get_json::<Vec<Version>>(&format!("{API}/versions?ids={}", json_list(&ids))).await else { return };
+        for v in versions {
+            let inc: Vec<String> = v
+                .dependencies
+                .iter()
+                .filter(|d| d.dependency_type == "incompatible")
+                .filter_map(|d| d.project_id.clone())
+                .collect();
+            if let Some(c) = profile.content.iter_mut().find(|c| c.version_id == v.id) {
+                c.incompatible = inc;
+            }
+        }
+    }
+}
+
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
+    crate::paths::ensure_parent(to)?;
+    if std::fs::rename(from, to).is_err() {
+        std::fs::copy(from, to)?;
+        let _ = std::fs::remove_file(from);
+    }
+    Ok(())
 }
 
 /// Installs a project into a profile, plus everything it requires.
@@ -143,12 +200,21 @@ pub async fn install(
     kind: ContentKind,
     auto: bool,
 ) -> Result<InstallReport> {
+    #[allow(non_snake_case)]
+    let API = api();
     let mut report = InstallReport::default();
     // (project id/slug, pinned version, is dependency)
     let mut queue: VecDeque<(Option<String>, Option<String>, bool)> = VecDeque::new();
     queue.push_back((Some(project.to_string()), None, false));
     let mut seen: HashSet<String> = HashSet::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
+    // What's really in the mods folder, read from the jars themselves.
+    let mut on_disk = if kind == ContentKind::Mod {
+        fill_incompatible(net, profile).await;
+        compat::scan(paths, profile)
+    } else {
+        vec![]
+    };
 
     while let Some((proj, pinned, is_dep)) = queue.pop_front() {
         if let Some(p) = &proj {
@@ -220,8 +286,44 @@ pub async fn install(
             incompatible,
         };
         let dest = profile.content_path(paths, &entry);
-        net.download(&DlItem { url: file.url.clone(), path: dest, sha1: Some(file.hashes.sha1.clone()), executable: false })
+        // Download next to the profile first, check it, then move it in. An imported jar that
+        // happens to have the same file name is never touched.
+        let incoming = paths.root.join("cache").join("incoming").join(&file.filename);
+        net.download(&DlItem { url: file.url.clone(), path: incoming.clone(), sha1: Some(file.hashes.sha1.clone()), executable: false })
             .await?;
+        if kind == ContentKind::Mod {
+            if let Some(meta) = compat::read_jar(&incoming) {
+                match compat::check(&meta, &on_disk) {
+                    // A dependency that's already there (as any file) is fine: nothing to do.
+                    Some(compat::Problem::Duplicate(_)) if is_dep => {
+                        let _ = std::fs::remove_file(&incoming);
+                        continue;
+                    }
+                    // Fabric only warns about soft conflicts; manual installs and dependencies go ahead.
+                    Some(compat::Problem::Conflicts(_)) if !auto => {}
+                    Some(problem) => {
+                        let _ = std::fs::remove_file(&incoming);
+                        let reason = problem.reason();
+                        if auto || is_dep {
+                            report.skipped.push(Skipped { name: info.title, reason });
+                            continue;
+                        }
+                        return Err(anyhow!("{} {reason}", info.title));
+                    }
+                    None => {}
+                }
+                on_disk.push(compat::Installed { file: file.filename.clone(), meta });
+            }
+        }
+        if dest.exists() {
+            let _ = std::fs::remove_file(&incoming);
+            if auto || is_dep {
+                report.skipped.push(Skipped { name: info.title, reason: format!("a file named {} is already there", file.filename) });
+                continue;
+            }
+            return Err(anyhow!("A file named {} is already in this profile", file.filename));
+        }
+        move_file(&incoming, &dest)?;
         profile.content.push(entry);
         report.installed.push(info.title);
 

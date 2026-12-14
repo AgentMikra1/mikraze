@@ -15,14 +15,22 @@ It's built with Tauri (Rust + your system's own WebView2), so the installer is a
   Each mod is only added if Modrinth has a build for that exact Minecraft version and it doesn't clash with
   another mod. Anything skipped is listed in a popup. **"🔥 Add / update boosts"** (Mods tab) adds them to
   any profile, imported ones included, and picks up mods that got a build since. Profiles without boosts
-  show a big "Boost this profile" banner. Boosts that would clash with mods already in the profile
-  (OptiFine/OptiFabric, VulkanMod, Embeddium…) are skipped automatically.
+  show a big "Boost this profile" banner. Before anything is added, Mikraze reads the `fabric.mod.json` of
+  every jar in the profile, so it skips (and tells you why) any boost that:
+  - is already there, even as a plain jar from an import or under another mod that provides it,
+  - crashes with ("breaks") or conflicts with something installed, in either direction,
+    with version ranges respected (e.g. only old Iris versions clash with Sodium),
+  - Modrinth marks as incompatible with an installed mod (also filled in for imported mods),
+  - would overwrite a different file with the same name, or clashes with OptiFine/OptiFabric/VulkanMod/Embeddium.
+  The same check runs for everything you install from Browse Modrinth.
 - **Vulkan by default.** At startup the launcher checks whether your GPU supports Vulkan 1.2.
   - 1.21.11 to 26.1.x: Vulkan comes from Polydium.
   - 26.2 and newer: Minecraft has Vulkan built in (Polydium still adds optimizations).
   - No Vulkan support: falls back to OpenGL + Sodium automatically.
   - Each profile can be set to Auto, Vulkan or OpenGL (use OpenGL for Iris shaders).
-- **Built-in Modrinth browser** for mods and resource packs, filtered to your profile's version.
+- **Built-in Modrinth browser** for mods, resource packs and **⚡ Performance**: every Fabric performance
+  mod on Modrinth (the "optimization" category, about 1,400 for 1.21.11), filtered to your profile's version;
+  the boost-set mods are tagged BOOST.
   Required dependencies (like Fabric API) install automatically. You can switch content on/off or remove it.
 - **Import from any launcher** (rail → Import). Finds instances from the Modrinth App, Prism Launcher, PolyMC,
   CurseForge, ATLauncher, GDLauncher, and the normal `.minecraft` folder (that one covers the vanilla launcher,
@@ -154,14 +162,17 @@ Release builds open on a lock screen until someone enters an **invite code**. To
 The list shows every code: who it's for, whether it's been used, which PC has it, when it was last
 online, and the version it runs. Per code:
 
-- **Turn off**: their Mikraze locks the next time it starts (or within 3 hours if it's open).
+- **Turn off**: their Mikraze locks within about a minute, no restart needed. If it was hidden behind the
+  game, the window comes back up on the lock screen. If it's closed, it locks the next time it starts.
   **Turn on** brings it back; they enter the code again.
 - **New PC**: frees the code so it can be activated on a different PC (e.g. they got a new computer).
 - **🗑 Delete**: removes the code for good.
 
 A code works on the first PC that uses it. Anyone else who tries it gets "already in use on another PC".
-Mikraze checks its code each time it starts. Without internet it keeps working for 5 days after the
-last successful check, then asks to go online.
+Mikraze checks its code when it starts and every minute while it runs. Without internet it keeps working
+for 5 days after the last successful check, then asks to go online. The server only saves "last online"
+every 10 minutes, which keeps it far inside Cloudflare's free limits; your list shows ● Online now for
+anyone seen in the last 12 minutes.
 
 **How it works:** the codes live on a small free Cloudflare Worker (`server/worker.js`) at
 `https://mikraze-codes.agentmikra2000.workers.dev`, stored in the KV namespace `mikraze-codes`.

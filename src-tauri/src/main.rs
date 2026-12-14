@@ -211,9 +211,10 @@ async fn search(
     kind: ContentKind,
     query: String,
     offset: u64,
+    category: Option<String>,
 ) -> Res<SearchResult> {
     let p = profiles::load(&state.paths, &profile_id).map_err(err)?;
-    modrinth::search(&state.net, kind, &query, &p.mc_version, offset).await.map_err(err)
+    modrinth::search(&state.net, kind, &query, &p.mc_version, offset, category.as_deref()).await.map_err(err)
 }
 
 #[tauri::command]
@@ -702,6 +703,31 @@ fn activation_status(state: State<'_, AppState>) -> activation::Status {
     activation::status(&state.paths)
 }
 
+/// Every minute, asks the code server whether this PC's code is still on. A code that was turned
+/// off, deleted or moved to another PC locks the launcher right away (no restart needed), and the
+/// window comes back up so the tester sees it, even while it was hidden behind the game.
+fn watch_activation(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let state = app.state::<AppState>();
+            let before = activation::status(&state.paths);
+            if !before.required || before.owner || before.code.is_none() {
+                continue;
+            }
+            let now = activation::check(&state.paths, &state.net).await;
+            if before.activated && !now.activated {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+            let _ = app.emit("activation", &now);
+        }
+    });
+}
+
 /// Online check: is this PC's code still on?
 #[tauri::command]
 async fn activation_check(state: State<'_, AppState>) -> Res<activation::Status> {
@@ -736,6 +762,7 @@ fn main() {
                 sources: Mutex::new(Vec::new()),
             };
             app.manage(state);
+            watch_activation(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

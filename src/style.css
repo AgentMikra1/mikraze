@@ -675,3 +675,10 @@ dialog:focus, dialog:focus-visible { outline: none; }
 #st-codes { white-space: nowrap; }
 
 .btn:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+
+.boost-tag {
+  display: inline-block; vertical-align: 2px; margin-left: 6px; padding: 1px 6px; border-radius: 6px;
+  font: 700 9px var(--head); letter-spacing: .12em; color: #1a0b06; background: var(--fire);
+}
+#browse-hint b { color: var(--gold); }
+#browse-results > .hint { overflow-wrap: anywhere; grid-column: 1 / -1; }

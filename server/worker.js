@@ -7,6 +7,8 @@
 // with an OWNER_PUBKEY variable in the Worker settings.
 const OWNER_PUBKEY = "39c6db12d270e2d9a7de1b9098a016738622878c177295f2824201c44593162d";
 
+const SEEN_EVERY_MS = 10 * 60 * 1000;
+
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // no I, L, O, U
 
 const json = (data, status = 200) =>
@@ -73,14 +75,21 @@ async function verify(env, body, bind) {
   if (rec.device && rec.device !== device)
     return json({ ok: false, reason: "other_pc", message: "This code is already in use on another PC." }, 409);
   const now = Date.now();
+  let changed = false;
   if (!rec.device) {
     if (!bind) return json({ ok: false, reason: "not_activated", message: "Activate this code first." }, 409);
     rec.device = device;
     rec.activated_at = now;
+    changed = true;
   }
-  rec.last_seen = now;
-  rec.version = String(body.version || "").slice(0, 20);
-  await save(env, code, rec);
+  // Launchers check every minute. Only write "last online" every 10 minutes (or when something
+  // changed) to stay far inside Cloudflare's free write limit.
+  const version = String(body.version || "").slice(0, 20);
+  if (changed || version !== rec.version || !rec.last_seen || now - rec.last_seen > SEEN_EVERY_MS) {
+    rec.last_seen = now;
+    rec.version = version;
+    await save(env, code, rec);
+  }
   return json({ ok: true, code, name: rec.name });
 }
 

@@ -2,6 +2,7 @@
 
 pub mod activation;
 pub mod auth;
+pub mod compat;
 pub mod fabric;
 pub mod hud;
 pub mod import;

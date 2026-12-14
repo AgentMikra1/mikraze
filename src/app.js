@@ -239,16 +239,27 @@ async function runSearch(append = false) {
   const p = profile();
   if (!p) return;
   if (!append) state.browse.offset = 0;
-  const kind = state.browse.kind;
-  $("browse-hint").textContent = `Showing ${kind === "mod" ? "Fabric mods" : "resource packs"} for Minecraft ${p.mc_version}.`;
+  const tab = state.browse.kind;
+  const perfTab = tab === "performance";
+  const kind = perfTab ? "mod" : tab;
+  const seq = (state.browse.seq = (state.browse.seq || 0) + 1);
   let res;
   try {
-    res = await call("search", { profileId: p.id, kind, query: state.browse.q, offset: state.browse.offset }, { quiet: true });
+    res = await call(
+      "search",
+      { profileId: p.id, kind, query: state.browse.q, offset: state.browse.offset, category: perfTab ? "optimization" : null },
+      { quiet: true }
+    );
   } catch (e) {
     $("browse-results").innerHTML = `<p class="hint">Couldn't reach Modrinth: ${esc(e)}</p>`;
     return;
   }
+  if (seq !== state.browse.seq) return; // a newer search (tab switch / typing) already started
   state.browse.total = res.total_hits;
+  $("browse-hint").innerHTML = perfTab
+    ? `<b>${fmtNum(res.total_hits)}</b> performance mods on Modrinth for Minecraft ${esc(p.mc_version)} (Fabric). <span class="boost-tag">BOOST</span> = in Mikraze's boost set. Anything that clashes with this profile gets refused with the reason.`
+    : `Showing ${kind === "mod" ? "Fabric mods" : "resource packs"} for Minecraft ${esc(p.mc_version)}.`;
+  const boostSlugs = new Set((state.perfMods || []).map((m) => m[0]).concat(["polydium"]));
   const installed = new Set(p.content.map((c) => c.project_id));
   const html = res.hits
     .map((h, i) => {
@@ -258,7 +269,7 @@ async function runSearch(append = false) {
       <div class="card" style="--i:${i}">
         ${icon}
         <div class="info">
-          <div class="title">${esc(h.title)}</div>
+          <div class="title">${esc(h.title)}${boostSlugs.has(h.slug) ? ' <span class="boost-tag">BOOST</span>' : ""}</div>
           <div class="desc">${esc(h.description)}</div>
           <div class="sub">by ${esc(h.author)} · ${fmtNum(h.downloads)} downloads</div>
         </div>
@@ -437,16 +448,26 @@ function renderActivation(a) {
   $("st-testers").classList.toggle("hidden", !a.owner);
 }
 
-/** Asks the code server whether this PC's code is still on (start-up and every few hours). */
+/** Shows a new activation state; tells the tester when they just got locked out. */
+function applyActivation(now) {
+  const was = state.activation;
+  renderActivation(now);
+  if (was?.activated && !now.activated) {
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    toast("Mikraze is locked", now.message || "Your invite code is no longer active.", true);
+  } else if (now.offline && now.offline_days_left <= 2 && !was?.offline) {
+    toast("Can't reach the Mikraze server", `Mikraze keeps working offline for ${now.offline_days_left} more day(s).`);
+  }
+}
+
+/** Asks the code server whether this PC's code is still on (on start and when the window gets focus). */
+let lastRecheck = 0;
 async function recheckActivation() {
   const a = state.activation;
-  if (!a || !a.required || a.owner || !a.code) return;
+  if (!a || !a.required || a.owner || !a.code || Date.now() - lastRecheck < 15000) return;
+  lastRecheck = Date.now();
   try {
-    const now = await call("activation_check", {}, { quiet: true });
-    const wasOpen = a.activated;
-    renderActivation(now);
-    if (wasOpen && !now.activated) toast("Mikraze is locked", now.message || "Your invite code is no longer active.", true);
-    else if (now.offline && now.offline_days_left <= 2) toast("Can't reach the Mikraze server", `Mikraze keeps working offline for ${now.offline_days_left} more day(s).`);
+    applyActivation(await call("activation_check", {}, { quiet: true }));
   } catch {}
 }
 
@@ -487,7 +508,7 @@ function renderCodes() {
       const st = c.revoked
         ? `<b class="offc">Turned off</b>`
         : c.device
-        ? `<b class="on">In use</b> · on PC ${esc(c.device.slice(0, 9))}…<br>Last online ${ago(c.last_seen)}${c.version ? " · v" + esc(c.version) : ""}`
+        ? `<b class="on">In use</b> · on PC ${esc(c.device.slice(0, 9))}…<br>${Date.now() - (c.last_seen || 0) < 12 * 60000 ? '<b class="on">● Online now</b>' : "Last online " + ago(c.last_seen)}${c.version ? " · v" + esc(c.version) : ""}`
         : `<b class="wait">Not used yet</b> · made ${ago(c.created)}`;
       const acts = [
         c.revoked ? `<button class="btn small" data-act="restore">Turn on</button>` : `<button class="btn small" data-act="revoke">Turn off</button>`,
@@ -519,7 +540,7 @@ async function codeAction(code, act) {
   const c = state.codes.find((x) => x.code === code);
   const name = c ? c.name : code;
   const q = {
-    revoke: ["Turn off this code?", `${name}'s Mikraze locks the next time it starts. You can turn it back on later.`, "Turn off"],
+    revoke: ["Turn off this code?", `${name}'s Mikraze locks within about a minute (or the next time it starts, if it's closed). You can turn it back on later.`, "Turn off"],
     reset: ["Move to a new PC?", `${name}'s code gets freed so it can be activated on a different PC. The PC that has it now gets locked out.`, "Free the code"],
     delete: ["Delete this code?", `${name}'s Mikraze locks and the code is gone for good.`, "Delete"],
   }[act];
@@ -1184,7 +1205,8 @@ function wire() {
     b.disabled = true;
     b.textContent = "Installing…";
     try {
-      const res = await call("install", { profileId: p.id, projectId: b.dataset.install, kind: state.browse.kind });
+      const kind = state.browse.kind === "performance" ? "mod" : state.browse.kind;
+      const res = await call("install", { profileId: p.id, projectId: b.dataset.install, kind });
       upsertProfile(res.profile);
       b.textContent = "✓ Installed";
       b.classList.remove("hot");
@@ -1299,6 +1321,8 @@ function wire() {
   FX.hideSplash();
   setTimeout(() => checkForUpdate(false), 2500);
   recheckActivation();
-  setInterval(recheckActivation, 3 * 60 * 60 * 1000);
+  // The launcher itself checks every minute and sends the result here.
+  window.__TAURI__.event.listen("activation", (e) => applyActivation(e.payload));
+  window.addEventListener("focus", recheckActivation);
   document.fonts.ready.then(() => FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active")));
 })();

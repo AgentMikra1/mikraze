@@ -114,6 +114,72 @@ mod tests {
         }
     }
 
+    fn jar(path: &std::path::Path, json: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        w.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut w, json.as_bytes()).unwrap();
+        w.finish().unwrap();
+    }
+
+    /// Boosts on an imported profile, against a fake Modrinth (tests/fake_modrinth.py style).
+    /// Runs only when MIKRAZE_TEST_MODRINTH is set.
+    #[tokio::test]
+    async fn boosts_skip_what_doesnt_fit_an_imported_profile() {
+        if std::env::var("MIKRAZE_TEST_MODRINTH").is_err() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("mikraze-boost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = Paths::new(tmp.clone());
+        let mut p = Profile::new("Imported", "1.20.1", "0.16.0", Renderer::OpenGl, 4096);
+        let mods = paths.game_dir(&p.id).join("mods");
+        // Plain jars from another launcher:
+        jar(&mods.join("sodium-fabric-imported.jar"), r#"{"id":"sodium","version":"0.5.0","name":"Sodium"}"#);
+        jar(&mods.join("radium.jar"), r#"{"id":"radium","version":"1.0","name":"Radium","breaks":{"lithium":"*"}}"#);
+        // Same file name as the one Modrinth would download, but a different mod: must survive.
+        jar(&mods.join("modernfix-1.0.0.jar"), r#"{"id":"someone-elses","version":"9","name":"Other"}"#);
+        for name in ["sodium-fabric-imported.jar", "radium.jar", "modernfix-1.0.0.jar"] {
+            p.content.push(local(name));
+        }
+        // Two mods the import identified on Modrinth (no incompatibility info yet).
+        for (pid, vid) in [("PX", "VX"), ("PY", "VY")] {
+            let mut e = local(pid);
+            e.project_id = pid.into();
+            e.version_id = vid.into();
+            e.file_name = format!("{pid}.jar");
+            jar(&mods.join(&e.file_name), &format!(r#"{{"id":"{}","version":"1"}}"#, pid.to_lowercase()));
+            p.content.push(e);
+        }
+        profiles::save(&paths, &p).unwrap();
+
+        let net = Net::new().unwrap();
+        let reporter: Reporter = std::sync::Arc::new(|_| {});
+        let rep = apply(&net, &paths, &mut p, false, &reporter).await.unwrap();
+        let skipped: std::collections::HashMap<String, String> = rep.skipped.iter().map(|s| (s.name.to_lowercase(), s.reason.clone())).collect();
+        println!("installed {:?}\nskipped {:?}", rep.installed, skipped);
+
+        assert!(skipped["sodium"].contains("already in this profile (sodium-fabric-imported.jar)"));
+        assert!(skipped["lithium"].contains("crashes together with Radium"));
+        assert!(skipped["entityculling"].contains("doesn't work together"));
+        assert!(skipped["moreculling"].contains("doesn't work together"));
+        assert!(skipped["modernfix"].contains("already there"));
+        let mut got = rep.installed.clone();
+        got.sort();
+        assert_eq!(got, vec!["Ferrite-Core", "Immediatelyfast", "Scalablelux"]);
+
+        // The imported jars are untouched, nothing half-downloaded is left in the mods folder.
+        let files: std::collections::BTreeSet<String> = std::fs::read_dir(&mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        for f in ["sodium-fabric-imported.jar", "radium.jar", "modernfix-1.0.0.jar", "ferrite-core-1.0.0.jar", "scalablelux-1.0.0.jar", "immediatelyfast-1.0.0.jar"] {
+            assert!(files.contains(f), "{f} missing: {files:?}");
+        }
+        assert!(!files.iter().any(|f| f.starts_with("sodium-1") || f.starts_with("lithium") || f.starts_with("entityculling") || f.starts_with("moreculling")));
+        assert_eq!(crate::compat::read_jar(&mods.join("modernfix-1.0.0.jar")).unwrap().id, "someone-elses");
+        // Imported Modrinth mods now carry their incompatibilities.
+        assert_eq!(p.content.iter().find(|c| c.project_id == "PY").unwrap().incompatible, vec!["MOR"]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn spots_conflicts_in_imported_profiles() {
         let mut p = Profile::new("Imported", "1.21.11", "0.20.1", Renderer::Auto, 4096);
