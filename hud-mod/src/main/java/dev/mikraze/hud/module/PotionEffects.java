@@ -14,6 +14,9 @@ public class PotionEffects extends HudModule {
 	private record Row(String name, String time, int color) {}
 	private static final String[] ROMAN = {"", " II", " III", " IV", " V", " VI", " VII", " VIII", " IX", " X"};
 
+	/** Hides the vanilla effect icons in the top right while this module is on. */
+	public final dev.mikraze.hud.setting.BoolSetting hideVanilla = add(new dev.mikraze.hud.setting.BoolSetting("hidevanilla", "Hide vanilla icons", true));
+
 	public PotionEffects() { super("potions", "Potion Effects", "Active effects and time left", true, 0.995, 0.30); }
 
 	private List<Row> rows(boolean editing) {
@@ -51,12 +54,12 @@ public class PotionEffects extends HudModule {
 		Font f = Minecraft.getInstance().font;
 		List<Row> rs = rows(editing);
 		int w = width();
-		if (background.get()) Theme.rect(g, 0, 0, w, rs.size() * 11 + 8, 0x90100A0D, 3);
+		if (background.get()) Theme.rect(g, 0, 0, w, rs.size() * 11 + 8, HudTheme.bg(), HudTheme.radius());
 		int y = 4;
 		for (Row r : rs) {
 			Theme.rect(g, 4, y + 1, 5, 6, r.color(), 1);
-			g.drawString(f, r.name(), 12, y, Theme.TEXT, true);
-			Theme.fireText(g, r.time(), w - 4 - f.width(r.time()), y, 0.25f, true, 1f);
+			g.drawString(f, r.name(), 12, y, HudTheme.value(), HudTheme.shadow());
+			HudTheme.accentText(g, r.time(), w - 4 - f.width(r.time()), y);
 			y += 11;
 		}
 	}

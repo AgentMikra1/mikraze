@@ -20,6 +20,12 @@ public class GameRendererMixin {
 		return z > 1.001f ? fov / z : fov;
 	}
 
+	/** Hide Totem Pop: skip the big totem animation. */
+	@Inject(method = "displayItemActivation", at = @At("HEAD"), cancellable = true)
+	private void mikraze$hideTotem(net.minecraft.world.item.ItemStack stack, CallbackInfo ci) {
+		if (Modules.HIDE_TOTEM.enabled && stack.is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)) ci.cancel();
+	}
+
 	/** No Hurt Cam: skip the screen shake when you take damage. */
 	@Inject(method = "bobHurt", at = @At("HEAD"), cancellable = true)
 	private void mikraze$noHurtCam(PoseStack pose, float partialTick, CallbackInfo ci) {

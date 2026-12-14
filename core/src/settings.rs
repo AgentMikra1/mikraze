@@ -24,6 +24,19 @@ pub enum LaunchMode {
     Direct,
 }
 
+/// Which kind of account the account switcher picked.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountSource {
+    /// Old behaviour: own Microsoft login, else Prism, else offline.
+    #[default]
+    Auto,
+    /// Play with the Prism account in `prism_account` (online).
+    Prism,
+    /// Play with Mikraze's own active account (offline or Microsoft).
+    Local,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -40,6 +53,8 @@ pub struct Settings {
     pub prism_exe: String,
     /// Which Prism account to play with (empty = Prism's default).
     pub prism_account: String,
+    /// Set by the account switcher; decides Prism vs direct when `launch_mode` is Auto.
+    pub account_source: AccountSource,
 }
 
 impl Default for Settings {
@@ -53,6 +68,7 @@ impl Default for Settings {
             launch_mode: LaunchMode::Auto,
             prism_exe: String::new(),
             prism_account: String::new(),
+            account_source: AccountSource::Auto,
         }
     }
 }

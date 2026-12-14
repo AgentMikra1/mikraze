@@ -1,6 +1,6 @@
 [package]
 name = "mikraze"
-version = "0.7.2"
+version = "0.8.0"
 description = "A lean Minecraft launcher: Fabric, performance mods and Vulkan by default."
 edition = "2021"
 
@@ -9,7 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 mikraze-core = { path = "../core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"

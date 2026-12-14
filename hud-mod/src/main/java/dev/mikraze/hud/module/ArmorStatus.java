@@ -52,7 +52,7 @@ public class ArmorStatus extends HudModule {
 		List<ItemStack> list = items(editing);
 		Font f = Minecraft.getInstance().font;
 		int h = list.size() * 18 + 4;
-		if (background.get()) Theme.rect(g, 0, 0, width(), h, 0x90100A0D, 3);
+		if (background.get()) Theme.rect(g, 0, 0, width(), h, HudTheme.bg(), HudTheme.radius());
 		int y = 2;
 		for (ItemStack st : list) {
 			g.renderItem(st, 3, y);

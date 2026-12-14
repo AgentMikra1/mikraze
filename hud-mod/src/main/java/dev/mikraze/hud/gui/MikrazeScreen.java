@@ -30,6 +30,8 @@ public class MikrazeScreen extends Screen {
 	private final Embers embers = new Embers();
 	private float tabX = -1, tabW, settingsAnim, scroll, scrollTarget;
 	private SliderSetting dragging;
+	/** Typing anywhere searches every module. */
+	private static String query = "";
 	private int dragX, dragW;
 
 	/** A clickable area. clipY/clipH limit it to the scrolling card area (-1 = no limit). */
@@ -83,7 +85,7 @@ public class MikrazeScreen extends Screen {
 		g.pose().scale(1.6f, 1.6f);
 		Theme.fireText(g, "MIKRAZE", 0, 0, 0.3f, true, 1f);
 		g.pose().popMatrix();
-		g.drawString(f, "Right Shift menu", px + 34, py + 26, Theme.DIM, false);
+		g.drawString(f, Modules.ALL.size() + " modules", px + 34, py + 26, Theme.DIM, false);
 
 		// Tabs with a sliding fire pill
 		int tx = px + pw - 12;
@@ -97,18 +99,19 @@ public class MikrazeScreen extends Screen {
 		}
 		int sel = tab.ordinal();
 		if (tabX < 0) { tabX = xs[sel]; tabW = ws[sel]; }
+		float pillAlpha = query.isEmpty() ? 1f : 0.25f;
 		tabX = Theme.approach(tabX, xs[sel], 0.25f);
 		tabW = Theme.approach(tabW, ws[sel], 0.25f);
 		Theme.rect(g, xs[0] - 3, py + 11, xs[cats.length - 1] + ws[cats.length - 1] - xs[0] + 6, 20, 0x80000000, 5);
 		Theme.glow(g, (int) tabX, py + 14, (int) tabW, 14, Theme.EMBER, 0.6f);
 		for (int i = 0; i < (int) tabW; i++)
-			g.fill((int) tabX + i, py + 14 + (i == 0 || i == (int) tabW - 1 ? 1 : 0), (int) tabX + i + 1, py + 28 - (i == 0 || i == (int) tabW - 1 ? 1 : 0), Theme.flowing(i / tabW * 0.5f, 0.2f));
+			g.fill((int) tabX + i, py + 14 + (i == 0 || i == (int) tabW - 1 ? 1 : 0), (int) tabX + i + 1, py + 28 - (i == 0 || i == (int) tabW - 1 ? 1 : 0), Theme.alpha(Theme.flowing(i / tabW * 0.5f, 0.2f), pillAlpha));
 		for (int i = 0; i < cats.length; i++) {
 			Category c = cats[i];
-			boolean active = c == tab;
+			boolean active = c == tab && query.isEmpty();
 			boolean hov = !active && in(lmx, lmy, xs[i], py + 14, ws[i], 14);
 			g.drawString(f, c.label, xs[i] + 8, py + 17, active || hov ? Theme.TEXT : Theme.MUTED, active);
-			hits.add(new Hit(xs[i], py + 14, ws[i], 14, 0, () -> { tab = c; lastTab = c; selected = null; scrollTarget = 0; }));
+			hits.add(new Hit(xs[i], py + 14, ws[i], 14, 0, () -> { tab = c; lastTab = c; selected = null; scrollTarget = 0; query = ""; }));
 		}
 		Theme.fireBar(g, px + 10, py + 38, pw - 20, 1, shift, 0.35f);
 
@@ -119,7 +122,7 @@ public class MikrazeScreen extends Screen {
 		int gridW = pw - 24 - (settingsW > 0 ? settingsW + 8 : 0);
 		int cols = gridW > 300 ? 3 : 2, gap = 6;
 		int cw = (gridW - gap * (cols - 1)) / cols, ch = 48;
-		List<Module> mods = Modules.in(tab);
+		List<Module> mods = query.isEmpty() ? Modules.in(tab) : Modules.search(query);
 		int rows = (mods.size() + cols - 1) / cols;
 		int contentH = rows * (ch + gap) - gap;
 		scrollTarget = Math.max(0, Math.min(scrollTarget, Math.max(0, contentH - bodyH)));
@@ -133,6 +136,10 @@ public class MikrazeScreen extends Screen {
 			float rise = Math.max(0, Math.min(1, (System.currentTimeMillis() - opened - i * 35) / 220f));
 			cy += (int) ((1 - Theme.easeOutBack(rise)) * 10);
 			drawCard(g, m, cx, cy, cw, ch, lmx, lmy, bodyY, bodyH);
+		}
+		if (mods.isEmpty()) {
+			String none = "No modules match \"" + query + "\"";
+			g.drawString(f, none, bodyX + (gridW - f.width(none)) / 2, bodyY + bodyH / 2 - 4, Theme.MUTED, false);
 		}
 		g.disableScissor();
 
@@ -150,7 +157,17 @@ public class MikrazeScreen extends Screen {
 			g.fill(px + 12 + i, fy + (i == 0 || i == ew - 1 ? 1 : 0), px + 13 + i, fy + 18 - (i == 0 || i == ew - 1 ? 1 : 0), Theme.flowing(i / (float) ew * 0.5f, 0.25f));
 		g.drawString(f, edit, px + 22, fy + 5, 0xFF1A0606, false);
 		hits.add(new Hit(px + 12, fy, ew, 18, 0, () -> minecraft.setScreen(new HudEditorScreen(this))));
-		g.drawString(f, "Click to toggle  ·  Right-click for settings", px + 22 + ew, fy + 5, Theme.DIM, false);
+		// Search box
+		int sx = px + 12 + ew + 8, sw = Math.min(150, pw - ew - 90);
+		Theme.rect(g, sx, fy, sw, 18, query.isEmpty() ? 0x40000000 : 0x80000000, 4);
+		if (!query.isEmpty()) Theme.fireOutline(g, sx, fy, sw, 18, shift, 0.7f);
+		int ic = query.isEmpty() ? Theme.DIM : Theme.GOLD; // little magnifying glass
+		g.fill(sx + 6, fy + 5, sx + 11, fy + 6, ic); g.fill(sx + 6, fy + 10, sx + 11, fy + 11, ic);
+		g.fill(sx + 5, fy + 6, sx + 6, fy + 10, ic); g.fill(sx + 11, fy + 6, sx + 12, fy + 10, ic);
+		g.fill(sx + 11, fy + 11, sx + 13, fy + 13, ic); g.fill(sx + 12, fy + 12, sx + 14, fy + 14, ic);
+		boolean caret = (System.currentTimeMillis() / 500) % 2 == 0;
+		String shown = query.isEmpty() ? "Type to search…" : f.plainSubstrByWidth(query, sw - 30) + (caret ? "_" : "");
+		g.drawString(f, shown, sx + 17, fy + 5, query.isEmpty() ? Theme.DIM : Theme.TEXT, false);
 		String done = "Done";
 		int dw = f.width(done) + 20;
 		int dx = px + pw - 12 - dw;
@@ -197,7 +214,7 @@ public class MikrazeScreen extends Screen {
 			hits.add(new Hit(dx - 3, sy - 3, 14, 14, 0, () -> selected = selected == m ? null : m, clipY, clipH));
 		}
 		hits.add(new Hit(x, y, w, h, 1, () -> selected = selected == m ? null : m, clipY, clipH));
-		hits.add(new Hit(x, y, w, h, 0, () -> { m.toggle(); Config.save(); }, clipY, clipH));
+		hits.add(new Hit(x, y, w, h, 0, () -> { m.toggle(); if (m.enabled && m instanceof HudModule hm) hm.placeFree(); Config.save(); }, clipY, clipH));
 	}
 
 	private void drawSettings(GuiGraphics g, int x, int y, int w, int h, double mx, double my) {
@@ -286,7 +303,24 @@ public class MikrazeScreen extends Screen {
 		return true;
 	}
 
+	@Override public boolean charTyped(net.minecraft.client.input.CharacterEvent e) {
+		String c = e.codepointAsString();
+		if (c.isEmpty() || Character.isISOControl(c.charAt(0)) || query.length() >= 24) return false;
+		if (query.isEmpty() && c.isBlank()) return true;
+		query += c;
+		selected = null;
+		scrollTarget = 0;
+		return true;
+	}
+
 	@Override public boolean keyPressed(KeyEvent e) {
+		int k = e.key();
+		if (k == org.lwjgl.glfw.GLFW.GLFW_KEY_BACKSPACE && !query.isEmpty()) {
+			query = (e.modifiers() & org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) != 0 ? "" : query.substring(0, query.length() - 1);
+			scrollTarget = 0;
+			return true;
+		}
+		if (k == org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE && !query.isEmpty()) { query = ""; scrollTarget = 0; return true; }
 		if (MikrazeHud.MENU_KEY.matches(e)) { onClose(); return true; }
 		return super.keyPressed(e);
 	}

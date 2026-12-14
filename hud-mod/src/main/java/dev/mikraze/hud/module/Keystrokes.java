@@ -75,11 +75,11 @@ public class Keystrokes extends HudModule {
 	}
 
 	private void drawKeyBg(GuiGraphics g, int x, int y, int w, int h, float t) {
-		if (background.get() || t > 0.01f) Theme.rect(g, x, y, w, h, background.get() ? 0x90100A0D : 0, 3);
+		if (background.get() || t > 0.01f) Theme.rect(g, x, y, w, h, background.get() ? HudTheme.bg() : 0, HudTheme.radius());
 		if (t > 0.01f) {
 			for (int i = 0; i < w; i++) {
 				g.fill(x + i, y + (i == 0 || i == w - 1 ? 1 : 0), x + i + 1, y + h - (i == 0 || i == w - 1 ? 1 : 0),
-					Theme.alpha(Theme.flowing((float) i / w * 0.4f, 0.3f), t));
+					Theme.alpha(HudTheme.accent((float) i / w * 0.4f), t));
 			}
 		}
 	}

@@ -3,7 +3,14 @@
   "package": "dev.mikraze.hud.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "CameraMixin",
+    "ChatComponentMixin",
+    "ClientLevelDataMixin",
+    "EntityMixin",
     "GameRendererMixin",
+    "GuiMixin",
+    "ItemInHandRendererMixin",
+    "LevelMixin",
     "LightTextureMixin",
     "MouseHandlerMixin",
     "ScreenEffectRendererMixin"

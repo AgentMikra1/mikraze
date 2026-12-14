@@ -25,6 +25,17 @@ pub struct PrismInfo {
     pub accounts: Vec<String>,
     /// The account Prism uses by default, if one is set.
     pub default_account: Option<String>,
+    /// Name, UUID and skin address of each Prism account (for the account switcher).
+    #[serde(default)]
+    pub profiles: Vec<PrismProfile>,
+}
+
+/// Public profile facts only: name, Minecraft UUID, skin address. Never tokens.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PrismProfile {
+    pub name: String,
+    pub uuid: String,
+    pub skin_url: Option<String>,
 }
 
 fn env_path(var: &str) -> Option<PathBuf> {
@@ -86,12 +97,13 @@ pub fn read_data_dir(exe: PathBuf, data_dir: PathBuf) -> PrismInfo {
             instances_dir = if p.is_absolute() { p } else { data_dir.join(p) };
         }
     }
-    let (accounts, default_account) = read_accounts(&data_dir.join("accounts.json"));
-    PrismInfo { exe, data_dir, instances_dir, accounts, default_account }
+    let (profiles, default_account) = read_accounts(&data_dir.join("accounts.json"));
+    let accounts = profiles.iter().map(|p| p.name.clone()).collect();
+    PrismInfo { exe, data_dir, instances_dir, accounts, default_account, profiles }
 }
 
-/// Account names only. Tokens in this file are left alone.
-fn read_accounts(file: &Path) -> (Vec<String>, Option<String>) {
+/// Account names, UUIDs and skin addresses only. Tokens in this file are left alone.
+fn read_accounts(file: &Path) -> (Vec<PrismProfile>, Option<String>) {
     let Some(v) = std::fs::read(file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
         return (vec![], None);
     };
@@ -99,7 +111,9 @@ fn read_accounts(file: &Path) -> (Vec<String>, Option<String>) {
     let mut active = None;
     for a in v["accounts"].as_array().into_iter().flatten() {
         let Some(name) = a["profile"]["name"].as_str().filter(|n| !n.is_empty()) else { continue };
-        names.push(name.to_string());
+        let uuid = a["profile"]["id"].as_str().unwrap_or_default().replace('-', "").to_lowercase();
+        let skin_url = a["profile"]["skin"]["url"].as_str().filter(|u| !u.is_empty()).map(String::from);
+        names.push(PrismProfile { name: name.to_string(), uuid, skin_url });
         if a["active"].as_bool() == Some(true) {
             active = Some(name.to_string());
         }
@@ -303,12 +317,15 @@ mod tests {
         std::fs::write(data.join("prismlauncher.cfg"), "[General]\nInstanceDir=inst\n").unwrap();
         std::fs::write(
             data.join("accounts.json"),
-            r#"{"formatVersion":3,"accounts":[{"type":"MSA","profile":{"id":"x","name":"Mikra"},"active":true},{"type":"Offline","profile":{"name":"Alt"}}]}"#,
+            r#"{"formatVersion":3,"accounts":[{"type":"MSA","profile":{"id":"0F3A6C1D-0000-4000-8000-00000000ABCD","name":"Mikra","skin":{"url":"http://textures.minecraft.net/texture/abc"}},"active":true},{"type":"Offline","profile":{"name":"Alt"}}]}"#,
         )
         .unwrap();
         let info = read_data_dir(tmp.join("prism.exe"), data.clone());
         assert_eq!(info.instances_dir, data.join("inst"));
         assert_eq!(info.accounts, vec!["Mikra", "Alt"]);
+        assert_eq!(info.profiles[0].uuid, "0f3a6c1d00004000800000000000abcd");
+        assert_eq!(info.profiles[0].skin_url.as_deref(), Some("http://textures.minecraft.net/texture/abc"));
+        assert_eq!(info.profiles[1].skin_url, None);
         assert_eq!(info.default_account.as_deref(), Some("Mikra"));
 
         let paths = Paths::new(tmp.join("mikraze"));

@@ -2,6 +2,7 @@ package dev.mikraze.hud;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.mikraze.hud.gui.MikrazeScreen;
+import dev.mikraze.hud.module.CombatTracker;
 import dev.mikraze.hud.module.HudModule;
 import dev.mikraze.hud.module.Module;
 import dev.mikraze.hud.module.Modules;
@@ -10,6 +11,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -20,22 +22,64 @@ public class MikrazeHud implements ClientModInitializer {
 	public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("mikraze", "main"));
 	public static final KeyMapping MENU_KEY = new KeyMapping("key.mikraze.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, CATEGORY);
 	public static final KeyMapping ZOOM_KEY = new KeyMapping("key.mikraze.zoom", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, CATEGORY);
+	public static final KeyMapping FREELOOK_KEY = new KeyMapping("key.mikraze.freelook", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, CATEGORY);
+
+	private static boolean menuWasDown;
 
 	@Override
 	public void onInitializeClient() {
 		Config.load();
 		ReplayOpener.register();
+		CombatTracker.register();
 		KeyBindingHelper.registerKeyBinding(MENU_KEY);
 		KeyBindingHelper.registerKeyBinding(ZOOM_KEY);
+		KeyBindingHelper.registerKeyBinding(FREELOOK_KEY);
 
+		ClientTickEvents.START_CLIENT_TICK.register(mc -> {
+			for (Module m : Modules.ALL) if (m.enabled) m.preTick();
+		});
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			boolean opened = false;
 			while (MENU_KEY.consumeClick()) {
-				if (mc.screen == null) mc.setScreen(new MikrazeScreen());
+				if (mc.screen == null) { mc.setScreen(new MikrazeScreen()); opened = true; }
 			}
+			// Some mods (e.g. OneConfig) swallow key events: also look at the physical key.
+			boolean down = menuKeyPhysicallyDown(mc);
+			if (down && !menuWasDown && !opened && mc.screen == null && mc.player != null) mc.setScreen(new MikrazeScreen());
+			menuWasDown = down;
+
+			CombatTracker.tick();
 			for (Module m : Modules.ALL) if (m.enabled) m.tick();
 		});
 
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mikraze", "hud"), (g, delta) -> renderHud(g));
+
+		// Custom crosshair, scoreboard size and hiding the vanilla effect icons.
+		HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, vanilla -> (g, dt) -> {
+			if (!Modules.CROSSHAIR.render(g)) vanilla.render(g, dt);
+		});
+		HudElementRegistry.replaceElement(VanillaHudElements.SCOREBOARD, vanilla -> (g, dt) -> {
+			var sb = Modules.SCOREBOARD;
+			if (!sb.enabled) { vanilla.render(g, dt); return; }
+			if (sb.hide.get()) return;
+			float s = (float) (sb.scale.get() / 100.0);
+			g.pose().pushMatrix();
+			g.pose().translate(g.guiWidth(), g.guiHeight() / 2f);
+			g.pose().scale(s, s);
+			g.pose().translate(-g.guiWidth(), -g.guiHeight() / 2f);
+			vanilla.render(g, dt);
+			g.pose().popMatrix();
+		});
+		HudElementRegistry.replaceElement(VanillaHudElements.STATUS_EFFECTS, vanilla -> (g, dt) -> {
+			if (Modules.POTIONS.enabled && Modules.POTIONS.hideVanilla.get()) return;
+			vanilla.render(g, dt);
+		});
+	}
+
+	private static boolean menuKeyPhysicallyDown(Minecraft mc) {
+		InputConstants.Key k = KeyBindingHelper.getBoundKeyOf(MENU_KEY);
+		if (k.getType() != InputConstants.Type.KEYSYM || k.getValue() < 0) return false;
+		return InputConstants.isKeyDown(mc.getWindow(), k.getValue());
 	}
 
 	private static void renderHud(GuiGraphics g) {

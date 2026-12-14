@@ -1,6 +1,5 @@
 package dev.mikraze.hud.module;
 
-import dev.mikraze.hud.util.Theme;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -40,17 +39,14 @@ public abstract class TextHud extends HudModule {
 		Font f = font();
 		List<Line> ls = lines(editing);
 		int w = width(), h = ls.size() * 11 + PAD * 2 - 2;
-		if (background.get()) {
-			Theme.rect(g, 0, 0, w, h, 0x90100A0D, 3);
-			Theme.rect(g, 0, 2, 2, h - 4, Theme.flowing(0, 0.2f), 1);
-		}
+		if (background.get()) HudTheme.box(g, w, h);
 		int y = PAD;
 		for (Line l : ls) {
 			int x = PAD + 2;
 			if (!l.label().isEmpty()) {
-				x += Theme.fireText(g, l.label(), x, y, 0.25f, true, 1f) + GAP;
+				x += HudTheme.accentText(g, l.label(), x, y) + GAP;
 			}
-			g.drawString(f, l.value(), x, y, Theme.TEXT, true);
+			g.drawString(f, l.value(), x, y, HudTheme.value(), HudTheme.shadow());
 			y += 11;
 		}
 	}

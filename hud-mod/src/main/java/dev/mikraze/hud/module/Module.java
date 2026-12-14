@@ -30,4 +30,10 @@ public abstract class Module {
 
 	/** Called every client tick (20 per second) while enabled. */
 	public void tick() {}
+
+	/** Called at the start of every client tick while enabled (before the game reads keys). */
+	public void preTick() {}
+
+	/** Words the menu search matches on, besides the name and description. */
+	public String keywords() { return ""; }
 }

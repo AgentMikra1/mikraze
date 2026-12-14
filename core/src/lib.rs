@@ -16,6 +16,7 @@ pub mod prism;
 pub mod profiles;
 pub mod replays;
 pub mod settings;
+pub mod skins;
 pub mod vulkan;
 
 use serde::Serialize;

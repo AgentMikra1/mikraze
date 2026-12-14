@@ -25,6 +25,7 @@ const state = {
   rp: { kind: "all", source: "", q: "" },
   versions: null, // Fabric-supported Minecraft versions (for import)
   prism: null, // Prism Launcher info, when installed
+  skins: {}, // "local:<uuid>" / "prism:<name>" -> { data_url, default_name }
 };
 
 // Mirrors the backend's choice of how Play starts the game.
@@ -34,6 +35,8 @@ function playVia() {
   const prismReady = !!(state.prism && state.prism.accounts.length);
   if (s.launch_mode === "prism") return "prism";
   if (s.launch_mode === "direct") return "direct";
+  if (s.account_source === "prism") return "prism";
+  if (s.account_source === "local") return "direct";
   return active?.kind !== "microsoft" && prismReady ? "prism" : "direct";
 }
 function prismAccount() {
@@ -107,24 +110,129 @@ function renderSidebar() {
   if (!onProfiles) document.querySelectorAll(".pcard.active").forEach((c) => c.classList.remove("active"));
 }
 
-function renderAccount() {
+// ---------- accounts ----------
+// Every account the switcher can pick: Prism accounts (online) and Mikraze's own.
+function allAccounts() {
+  const out = [];
+  for (const p of state.prism?.profiles || []) out.push({ key: "prism:" + p.name, source: "prism", id: p.name, name: p.name, label: "Online · Prism" });
+  for (const a of state.accounts) out.push({ key: "local:" + a.uuid, source: "local", id: a.uuid, name: a.name, label: a.kind === "microsoft" ? "Microsoft" : "Offline" });
+  return out;
+}
+
+// The account Play will use right now (mirrors the backend).
+function currentAccount() {
+  const list = allAccounts();
+  if (playVia() === "prism") return list.find((a) => a.source === "prism" && a.id === prismAccount()) || null;
   const active = state.accounts.find((a) => a.active);
-  const viaPrism = playVia() === "prism" && prismAccount();
-  const shown = viaPrism ? prismAccount() : active?.name;
-  $("account-name").innerHTML = shown ? esc(shown) + (viaPrism ? ' <span class="via">via Prism</span>' : "") : "Add account";
-  $("account-avatar").textContent = shown ? shown[0].toUpperCase() : "?";
+  return active ? list.find((a) => a.key === "local:" + active.uuid) : null;
+}
+
+// Skin heads: an 8x8 canvas with the face + hat layer, scaled up with crisp pixels.
+const skinImages = {};
+function head(key, cls = "") {
+  return `<canvas class="head ${cls}" width="8" height="8" data-skin="${esc(key)}"></canvas>`;
+}
+function paintHeads(root = document) {
+  root.querySelectorAll("canvas[data-skin]").forEach((c) => {
+    const key = c.dataset.skin;
+    const skin = state.skins[key];
+    const ctx = c.getContext("2d");
+    if (!skin) {
+      // No skin yet: a warm letter tile.
+      const name = key.split(":").slice(1).join(":");
+      const isPrism = key.startsWith("prism:");
+      const acc = allAccounts().find((a) => a.key === key);
+      ctx.clearRect(0, 0, 8, 8);
+      ctx.fillStyle = "#ff5a1f"; ctx.fillRect(0, 0, 8, 8);
+      ctx.fillStyle = "#ffc23d"; ctx.fillRect(0, 0, 8, 2);
+      c.title = acc?.name || name;
+      c.classList.add("noskin");
+      c.dataset.letter = ((acc?.name || name)[0] || "?").toUpperCase();
+      c.parentElement?.style.setProperty("--letter", `"${c.dataset.letter}"`);
+      return;
+    }
+    c.classList.remove("noskin");
+    const draw = (img) => {
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, 8, 8);
+      ctx.drawImage(img, 8, 8, 8, 8, 0, 0, 8, 8); // face
+      ctx.drawImage(img, 40, 8, 8, 8, 0, 0, 8, 8); // hat layer
+    };
+    let img = skinImages[key];
+    if (img && img.src === skin.data_url && img.complete) return draw(img);
+    img = skinImages[key] = new Image();
+    img.onload = () => draw(img);
+    img.src = skin.data_url;
+  });
+}
+async function loadSkins() {
+  try {
+    const list = await call("account_skins", {}, { quiet: true });
+    for (const e of list) if (e.skin) state.skins[e.key] = e.skin;
+    paintHeads();
+  } catch {}
+}
+
+function renderAccount() {
+  const cur = currentAccount();
+  const btnName = $("account-name");
+  btnName.innerHTML = cur
+    ? `<span class="acc-n">${esc(cur.name)}</span>` + (cur.source === "prism" ? ' <span class="via">via Prism</span>' : cur.label === "Offline" ? ' <span class="via off">offline</span>' : "")
+    : "Add account";
+  $("account-avatar").innerHTML = cur ? head(cur.key) : "?";
+  $("account-avatar").classList.toggle("has-head", !!cur);
+
+  const list = allAccounts();
+  const card = (a) => {
+    const on = cur && a.key === cur.key;
+    return `<div class="acc-card ${on ? "on" : ""}" data-pick="${esc(a.key)}" role="button" tabindex="0">
+        <span class="acc-head">${head(a.key)}</span>
+        <span class="acc-info"><b>${esc(a.name)}</b><small class="${a.source}">${a.label}</small></span>
+        ${on ? '<span class="acc-check">✓</span>' : ""}
+        ${a.source === "local" ? `<button class="acc-x" data-remove-acc="${esc(a.id)}" title="Remove ${esc(a.name)}">✕</button>` : ""}
+      </div>`;
+  };
+  const prismNote = state.prism
+    ? ""
+    : '<div class="acc-note">Online play: install Prism Launcher and log in there. Its accounts show up here.</div>';
   $("account-menu").innerHTML =
-    state.accounts
-      .map((a) => `<button data-acc="${a.uuid}">${esc(a.name)} <span class="tag">${a.active ? "✓ " : ""}${a.kind === "microsoft" ? "Microsoft" : "Offline"}</span></button>`)
-      .join("") +
-    (state.accounts.length ? '<div class="sep"></div>' : "") +
-    `<button data-acc-action="microsoft">Sign in with Microsoft</button>
-     <button data-acc-action="offline">Add offline account</button>` +
-    (active ? `<div class="sep"></div><button data-acc-action="remove">Remove ${esc(active.name)}</button>` : "");
+    `<div class="acc-title">Accounts <span>${list.length}</span></div>` +
+    (list.length ? `<div class="acc-list">${list.map(card).join("")}</div>` : '<div class="acc-note">No accounts yet.</div>') +
+    prismNote +
+    '<div class="sep"></div>' +
+    `<button data-acc-action="offline"><span>＋ Add offline account</span></button>` +
+    (state.prism ? `<button data-acc-action="refresh"><span>↻ Refresh Prism accounts</span></button>` : "");
+  paintHeads();
+
   const pill = $("vulkan-pill");
   pill.textContent = state.vulkan ? "Vulkan ready" : "OpenGL mode";
   pill.title = state.vulkan ? "Your GPU supports Vulkan 1.2" : "Your GPU/driver doesn't report Vulkan 1.2";
   pill.classList.toggle("ok", state.vulkan);
+}
+
+async function switchAccount(key, cardEl) {
+  const acc = allAccounts().find((a) => a.key === key);
+  const cur = currentAccount();
+  if (!acc) return;
+  if (cur && cur.key === key) { $("account-menu").classList.add("hidden"); return; }
+  cardEl?.classList.add("switching");
+  try {
+    const r = await call("select_account", { source: acc.source, id: acc.id });
+    state.accounts = r.accounts;
+    state.settings = r.settings;
+    state.prism = r.prism;
+  } catch {
+    cardEl?.classList.remove("switching");
+    return;
+  }
+  const btn = $("account-btn");
+  btn.classList.remove("swap");
+  void btn.offsetWidth; // restart the animation
+  btn.classList.add("swap");
+  setTimeout(() => renderAccount(), 160); // swap the name/head mid-flip
+  setTimeout(() => { $("account-menu").classList.add("hidden"); btn.classList.remove("swap"); }, 420);
+  renderProfile();
+  toast(`Playing as ${acc.name}`, acc.source === "prism" ? "Online, through Prism Launcher." : acc.label === "Offline" ? "Offline: singleplayer and offline-mode servers." : "");
 }
 
 function renderProfile() {
@@ -439,6 +547,8 @@ async function saveSettings() {
     launch_mode: document.querySelector('input[name="lmode"]:checked')?.value || "auto",
     prism_exe: $("st-prism").value.trim(),
     prism_account: $("st-prism-acc").value,
+    // Keep the account switcher's choice; picking another Prism account here also selects it.
+    account_source: $("st-prism-acc").value && $("st-prism-acc").value !== state.settings?.prism_account ? "prism" : state.settings?.account_source || "auto",
   };
   FX.setLevel(document.querySelector('input[name="fx"]:checked')?.value || "full");
   await call("save_settings", { settings });
@@ -1141,30 +1251,43 @@ function wire() {
   document.addEventListener("click", () => $("account-menu").classList.add("hidden"));
   $("account-menu").addEventListener("click", async (e) => {
     e.stopPropagation();
-    const acc = e.target.closest("[data-acc]");
+    const rm = e.target.closest("[data-remove-acc]");
+    const pick = e.target.closest("[data-pick]");
     const act = e.target.closest("[data-acc-action]");
-    if (acc) {
-      state.accounts = await call("set_active_account", { uuid: acc.dataset.acc });
+    if (rm) {
+      const acc = state.accounts.find((a) => a.uuid === rm.dataset.removeAcc);
+      if (!acc || !(await ask(`Remove ${acc.name}?`, "You can add it again any time.", "Remove"))) return;
+      state.accounts = await call("remove_account", { uuid: acc.uuid });
       renderAccount();
-      $("account-menu").classList.add("hidden");
-    } else if (act?.dataset.accAction === "microsoft") {
-      startMicrosoftLogin();
+    } else if (pick) {
+      await switchAccount(pick.dataset.pick, pick);
     } else if (act?.dataset.accAction === "offline") {
       $("account-menu").classList.add("hidden");
       $("off-name").value = "";
       $("dlg-offline").showModal();
-    } else if (act?.dataset.accAction === "remove") {
-      const active = state.accounts.find((a) => a.active);
-      state.accounts = await call("remove_account", { uuid: active.uuid });
+    } else if (act?.dataset.accAction === "refresh") {
+      state.prism = await call("prism_status", {});
       renderAccount();
-      $("account-menu").classList.add("hidden");
+      loadSkins();
     }
+  });
+  $("account-menu").addEventListener("keydown", (e) => {
+    const pick = e.target.closest?.("[data-pick]");
+    if (pick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); switchAccount(pick.dataset.pick, pick); }
   });
   $("off-add").onclick = async (e) => {
     e.preventDefault();
     try {
       state.accounts = await call("add_offline", { name: $("off-name").value });
+      // A newly added offline account becomes the one you play with.
+      const added = state.accounts.find((a) => a.active);
+      if (added) {
+        const r = await call("select_account", { source: "local", id: added.uuid });
+        state.accounts = r.accounts; state.settings = r.settings; state.prism = r.prism;
+      }
       renderAccount();
+      renderProfile();
+      loadSkins();
       $("dlg-offline").close();
     } catch {}
   };
@@ -1330,6 +1453,7 @@ function wire() {
   state.vulkan = b.vulkan;
   state.perfMods = b.perf_mods;
   state.prism = b.prism;
+  loadSkins();
   renderActivation(b.activation);
   $("st-dir").textContent = b.data_dir;
   $("st-version").textContent = "v" + b.version;

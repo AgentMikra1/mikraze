@@ -9,7 +9,7 @@ use mikraze_core::net::Net;
 use mikraze_core::paths::Paths;
 use mikraze_core::profiles::{self, ContentKind, Profile, Renderer};
 use mikraze_core::prism::{self, PrismInfo};
-use mikraze_core::settings::{AfterLaunch, LaunchMode, Settings};
+use mikraze_core::settings::{AccountSource, AfterLaunch, LaunchMode, Settings};
 use mikraze_core::import::{self as importer, ImportOptions, ImportReport, Source};
 use mikraze_core::replays::{self, Replay};
 use mikraze_core::{fabric, perf, vulkan, Progress, Reporter};
@@ -311,6 +311,77 @@ fn set_active_account(state: State<'_, AppState>, uuid: String) -> Res<Vec<Accou
     Ok(store.info())
 }
 
+#[derive(Serialize)]
+struct AccountsState {
+    accounts: Vec<AccountInfo>,
+    settings: Settings,
+    prism: Option<PrismInfo>,
+}
+
+/// The account switcher: pick a Prism account (online) or one of Mikraze's own (offline/Microsoft).
+#[tauri::command]
+fn select_account(state: State<'_, AppState>, source: String, id: String) -> Res<AccountsState> {
+    let mut settings = Settings::load(&state.paths);
+    let prism = prism::detect(&settings.prism_exe);
+    match source.as_str() {
+        "prism" => {
+            let p = prism.as_ref().ok_or("Prism Launcher wasn't found.")?;
+            if !p.accounts.iter().any(|a| a == &id) {
+                return Err("That Prism account isn't logged in any more. Reopen the menu.".into());
+            }
+            settings.prism_account = id;
+            settings.account_source = AccountSource::Prism;
+        }
+        "local" => {
+            let mut store = AccountStore::load(&state.paths);
+            if !store.accounts.iter().any(|a| a.uuid == id) {
+                return Err("That account was removed.".into());
+            }
+            store.active = Some(id);
+            store.save(&state.paths).map_err(err)?;
+            settings.account_source = AccountSource::Local;
+        }
+        _ => return Err("Unknown account type".into()),
+    }
+    // The switcher decides from now on, not the "always Prism / always direct" setting.
+    settings.launch_mode = LaunchMode::Auto;
+    settings.save(&state.paths).map_err(err)?;
+    Ok(AccountsState { accounts: AccountStore::load(&state.paths).info(), settings, prism })
+}
+
+#[derive(Serialize)]
+struct SkinEntry {
+    /// "local:<uuid>" or "prism:<name>"
+    key: String,
+    skin: Option<mikraze_core::skins::Skin>,
+}
+
+/// Skins for every account in the switcher (cached, works offline).
+#[tauri::command]
+async fn account_skins(state: State<'_, AppState>) -> Res<Vec<SkinEntry>> {
+    use mikraze_core::skins;
+    let settings = Settings::load(&state.paths);
+    let mut out = vec![];
+    for a in AccountStore::load(&state.paths).accounts {
+        let skin = match a.kind {
+            auth::AccountKind::Offline => skins::default_skin(&state.paths, &a.uuid),
+            auth::AccountKind::Microsoft => skins::online_skin(&state.net, &state.paths, &a.uuid, None).await.ok(),
+        };
+        out.push(SkinEntry { key: format!("local:{}", a.uuid), skin });
+    }
+    if let Some(p) = prism::detect(&settings.prism_exe) {
+        for pp in p.profiles {
+            let skin = if pp.uuid.len() == 32 {
+                skins::online_skin(&state.net, &state.paths, &pp.uuid, pp.skin_url.as_deref()).await.ok()
+            } else {
+                None
+            };
+            out.push(SkinEntry { key: format!("prism:{}", pp.name), skin });
+        }
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 fn remove_account(state: State<'_, AppState>, uuid: String) -> Res<Vec<AccountInfo>> {
     let mut store = AccountStore::load(&state.paths);
@@ -365,7 +436,11 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     let use_prism = match settings.launch_mode {
         LaunchMode::Prism => true,
         LaunchMode::Direct => false,
-        LaunchMode::Auto => !has_own_msa && prism_info.as_ref().map(|p| !p.accounts.is_empty()).unwrap_or(false),
+        LaunchMode::Auto => match settings.account_source {
+            AccountSource::Prism => true,
+            AccountSource::Local => false,
+            AccountSource::Auto => !has_own_msa && prism_info.as_ref().map(|p| !p.accounts.is_empty()).unwrap_or(false),
+        },
     };
     if use_prism {
         let info = prism_info.ok_or("Prism Launcher wasn't found. Install it from prismlauncher.org, or set its location in Settings → Online play.")?;
@@ -767,6 +842,13 @@ fn main() {
                 sources: Mutex::new(Vec::new()),
             };
             app.manage(state);
+            // Set the window/taskbar icon explicitly. With a frameless window Windows sometimes
+            // shows a blank page in the taskbar after an in-place update otherwise.
+            if let Some(w) = app.get_webview_window("main") {
+                if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")) {
+                    let _ = w.set_icon(icon);
+                }
+            }
             watch_activation(app.handle().clone());
             Ok(())
         })
@@ -789,6 +871,8 @@ fn main() {
             login_finish,
             set_active_account,
             remove_account,
+            select_account,
+            account_skins,
             launch_game,
             prism_status,
             pick_prism_exe,
