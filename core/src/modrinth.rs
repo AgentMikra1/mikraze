@@ -154,7 +154,7 @@ pub async fn compatible_version(net: &Net, project: &str, kind: ContentKind, mc:
     Ok(release.or_else(|| versions.into_iter().next()))
 }
 
-async fn version_by_id(net: &Net, id: &str) -> Result<Version> {
+pub async fn version_by_id(net: &Net, id: &str) -> Result<Version> {
     #[allow(non_snake_case)]
     let API = api();
     net.get_json(&format!("{API}/version/{id}")).await

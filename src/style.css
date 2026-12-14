@@ -800,3 +800,27 @@ input, select, textarea { font-family: var(--body); }
 .ram-presets button.on { background: var(--fire); color: #1a0606; border-color: transparent; }
 #ps-ram-hint { display: block; margin-top: 6px; transition: color .2s; }
 #ps-ram-hint.saved { color: #7cf0a4; }
+
+/* ---- share (.mkz) ---- */
+.share-btn svg { width: 22px; height: 22px; fill: none; stroke: var(--gold); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.share-btn { margin-left: 10px; }
+.row-gap { display: flex; gap: 8px; }
+.ex-opts { display: flex; flex-direction: column; gap: 9px; margin: 6px 0 14px; }
+.ex-opts small { color: var(--dim); margin-left: 6px; font-size: 11.5px; }
+.ex-status { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 90, 31, .08); border: 1px solid var(--edge); font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.ex-status.done { background: rgba(124, 240, 164, .1); border-color: rgba(124, 240, 164, .35); color: #b9f7cf; }
+.ex-status.done .on-spinner { animation: none; border-color: #7cf0a4; background: #7cf0a4; }
+#dlg-mkz { max-width: 520px; }
+.mkz-card { display: flex; gap: 16px; align-items: flex-start; padding: 14px; border-radius: 14px; border: 1px solid var(--edge-hot);
+  background: linear-gradient(120deg, rgba(255, 45, 85, .1), rgba(255, 90, 31, .08) 50%, rgba(255, 194, 61, .05)); margin-bottom: 10px; }
+.mkz-ver { flex: none; min-width: 64px; height: 64px; padding: 0 8px; border-radius: 14px; background: var(--fire); color: #1a0606; display: grid; place-items: center;
+  font: italic 900 16px var(--head); box-shadow: var(--glow); }
+.mkz-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.mkz-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mkz-chips span { font: 700 11px var(--head); letter-spacing: .04em; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--edge); background: rgba(0, 0, 0, .3); color: var(--muted); }
+.mkz-chips b { color: var(--text); }
+.drop-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgba(7, 6, 10, .7); backdrop-filter: blur(6px);
+  border: 3px dashed var(--ember); border-radius: 18px; pointer-events: none; animation: pop .2s ease; }
+.drop-overlay div { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.drop-overlay b { font: italic 900 34px var(--head); letter-spacing: .08em; background: var(--fire-wide); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 3s linear infinite; }
+.drop-overlay span { color: var(--muted); }

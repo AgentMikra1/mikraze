@@ -1274,6 +1274,19 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  $("share-btn").onclick = openExport;
+  $("ex-go").onclick = doExport;
+  $("imp-mkz").onclick = () => openMkz(null);
+  $("mkz-go").onclick = doImportMkz;
+  listen("open-mkz", (e) => openMkz(e.payload));
+  // Drag a .mkz onto the window.
+  listen("tauri://drag-enter", (e) => { if ((e.payload.paths || []).some((x) => x.toLowerCase().endsWith(".mkz"))) $("drop-overlay").classList.remove("hidden"); });
+  listen("tauri://drag-leave", () => $("drop-overlay").classList.add("hidden"));
+  listen("tauri://drag-drop", (e) => {
+    $("drop-overlay").classList.add("hidden");
+    const f = (e.payload.paths || []).find((x) => x.toLowerCase().endsWith(".mkz"));
+    if (f) openMkz(f);
+  });
   $("upd-check").onclick = () => (updateReady ? installUpdate() : checkForUpdate(true));
   setInterval(() => checkForUpdate(false), 10 * 60 * 1000);
   window.addEventListener("focus", () => { if (Date.now() - lastUpdateCheck > 5 * 60 * 1000) checkForUpdate(false); });
@@ -1515,6 +1528,12 @@ function wire() {
 
   listen("progress", (e) => {
     const pid = e.payload.profile_id;
+    if (pid === "import-mkz" || pid.startsWith("export:")) {
+      const p = e.payload.progress;
+      const el = pid === "import-mkz" ? $("mkz-status-text") : $("ex-status-text");
+      el.textContent = p.total > 1 ? `${p.stage} · ${p.done}/${p.total}` : p.stage;
+      return;
+    }
     if (pid.startsWith("import:")) {
       const row = $(`ip-${pid.slice(7)}`);
       const p = e.payload.progress;
@@ -1556,6 +1575,98 @@ function wire() {
     setProgress(null);
     renderProfile();
   });
+}
+
+// ---------- share profiles (.mkz) ----------
+function openExport() {
+  const p = profile();
+  if (!p) return;
+  $("ex-name").textContent = p.name;
+  $("ex-status").classList.add("hidden");
+  $("ex-status").classList.remove("done");
+  $("ex-go").disabled = false;
+  $("ex-go").textContent = "Save .mkz…";
+  $("ex-worlds-n").textContent = "can make the file big";
+  $("dlg-export").showModal();
+}
+async function doExport() {
+  const p = profile();
+  const options = {
+    settings: $("ex-settings").checked, servers: $("ex-servers").checked, configs: $("ex-configs").checked,
+    packs: $("ex-packs").checked, worlds: $("ex-worlds").checked, bundle_downloads: $("ex-bundle").checked,
+  };
+  const st = $("ex-status");
+  $("ex-go").disabled = true;
+  st.classList.remove("hidden", "done");
+  $("ex-status-text").textContent = "Choose where to save it…";
+  try {
+    const sum = await call("export_profile", { id: p.id, options }, { quiet: true });
+    if (!sum) { st.classList.add("hidden"); $("ex-go").disabled = false; return; }
+    st.classList.add("done");
+    $("ex-status-text").textContent = `Saved ${fmtSize(sum.bytes)} · ${sum.path}`;
+    $("ex-go").textContent = "Done";
+    $("ex-go").disabled = false;
+    $("ex-go").onclick = () => $("dlg-export").close();
+    toast("Profile ready to share 🔥", `${sum.path.split(/[\\/]/).pop()} · ${fmtSize(sum.bytes)}. Send it to your friend.`);
+  } catch (e) {
+    st.classList.add("hidden");
+    $("ex-go").disabled = false;
+    toast("Couldn't save the profile", String(e), true);
+  }
+}
+
+let mkzPath = null;
+async function openMkz(path) {
+  if (!path) path = await call("pick_mkz", {}).catch(() => null);
+  if (!path) return;
+  let pv;
+  try { pv = await call("preview_mkz", { path }, { quiet: true }); }
+  catch (e) { toast("Can't open that file", String(e), true); return; }
+  mkzPath = path;
+  const m = pv.manifest;
+  if ($("dlg-import").open) $("dlg-import").close();
+  $("mkz-from").textContent = `${path.split(/[\\/]/).pop()} · ${fmtSize(pv.bytes)} · made with ${m.made_with}`;
+  $("mkz-ver").textContent = m.mc_version;
+  const taken = new Set(state.profiles.map((x) => x.name.toLowerCase()));
+  $("mkz-name").value = taken.has(m.name.toLowerCase()) ? `${m.name} (shared)` : m.name;
+  const chips = [
+    `<b>${pv.mods}</b> mods`,
+    pv.resourcepacks && `<b>${pv.resourcepacks}</b> resource packs`,
+    pv.shaders && `<b>${pv.shaders}</b> shaders`,
+    m.includes.settings && "settings &amp; keybinds",
+    m.includes.servers && "server list",
+    m.includes.configs && "mod configs",
+    m.includes.worlds.length && `<b>${m.includes.worlds.length}</b> world${m.includes.worlds.length > 1 ? "s" : ""}`,
+    `<b>${mb(m.ram_mb)}</b> RAM`,
+    m.renderer === "auto" ? "Vulkan auto" : m.renderer === "vulkan" ? "Vulkan" : "OpenGL",
+  ].filter(Boolean);
+  $("mkz-chips").innerHTML = chips.map((c) => `<span>${c}</span>`).join("");
+  $("mkz-note").textContent = pv.to_download
+    ? `${pv.to_download} mod${pv.to_download > 1 ? "s" : ""}/pack${pv.to_download > 1 ? "s" : ""} will be downloaded from Modrinth (same versions as your friend's). Needs internet.`
+    : "Everything is inside the file.";
+  $("mkz-status").classList.add("hidden");
+  $("mkz-go").disabled = false;
+  $("dlg-mkz").showModal();
+}
+async function doImportMkz() {
+  $("mkz-go").disabled = true;
+  $("mkz-status").classList.remove("hidden", "done");
+  $("mkz-status-text").textContent = "Importing…";
+  try {
+    const res = await call("import_mkz", { path: mkzPath, name: $("mkz-name").value }, { quiet: true });
+    upsertProfile(res.profile);
+    state.current = res.profile.id;
+    $("dlg-mkz").close();
+    state.view = "profile";
+    renderProfile();
+    refreshPlaytime();
+    const sk = res.report.skipped;
+    toast(`Imported ${res.profile.name} 🔥`, sk.length ? `Couldn't get: ${sk.map((x) => `${x.name} (${x.reason})`).join(" · ")}` : "Same version, mods and settings. Press Play!", sk.length > 0);
+  } catch (e) {
+    $("mkz-status").classList.add("hidden");
+    $("mkz-go").disabled = false;
+    toast("Import failed", String(e), true);
+  }
 }
 
 // ---------- memory (RAM) ----------
@@ -1602,6 +1713,7 @@ async function saveRam(v) {
   state.perfMods = b.perf_mods;
   state.prism = b.prism;
   state.playtime = b.playtime || {};
+  if (b.open_file) setTimeout(() => openMkz(b.open_file), 600);
   setInterval(() => { if (state.running.size) updatePlayChips(); }, 15000);
   window.addEventListener("focus", refreshPlaytime);
   loadSkins();

@@ -79,6 +79,13 @@ struct Bootstrap {
     activation: activation::Status,
     /// Seconds played per profile id (Mikraze's count + Prism's).
     playtime: std::collections::HashMap<String, u64>,
+    /// A .mkz file Mikraze was opened with (double-clicked in Explorer).
+    open_file: Option<String>,
+}
+
+/// The first .mkz path in a command line (Explorer passes the double-clicked file).
+fn mkz_arg(args: &[String]) -> Option<String> {
+    args.iter().skip(1).find(|a| a.to_lowercase().ends_with(".mkz") && std::path::Path::new(a).is_file()).cloned()
 }
 
 #[derive(Serialize)]
@@ -100,7 +107,60 @@ fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
         version: env!("CARGO_PKG_VERSION").to_string(),
         activation: activation::status(&state.paths),
         playtime: playtimes(state.clone()),
+        open_file: mkz_arg(&std::env::args().collect::<Vec<_>>()),
     }
+}
+
+// ---------------- share profiles (.mkz) ----------------
+
+#[tauri::command]
+async fn export_profile(app: AppHandle, state: State<'_, AppState>, id: String, options: mikraze_core::share::ExportOptions) -> Res<Option<mikraze_core::share::ExportSummary>> {
+    let profile = profiles::load(&state.paths, &id).map_err(err)?;
+    let safe: String = profile.name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect();
+    let file_name = format!("{}.mkz", if safe.trim().is_empty() { "profile" } else { safe.trim() });
+    let a = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        a.dialog().file().set_title("Save shared profile").set_file_name(&file_name).add_filter("Mikraze profile", &["mkz"]).blocking_save_file()
+    })
+    .await
+    .map_err(err)?;
+    let Some(mut dest) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    if dest.extension().map(|e| e.to_ascii_lowercase() != "mkz").unwrap_or(true) {
+        dest.set_extension("mkz");
+    }
+    let paths = state.paths.clone();
+    let rep = reporter(&app, &format!("export:{id}"));
+    let sum = tauri::async_runtime::spawn_blocking(move || mikraze_core::share::export(&paths, &profile, &options, &dest, &rep))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
+    Ok(Some(sum))
+}
+
+#[tauri::command]
+async fn pick_mkz(app: AppHandle) -> Res<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_title("Open a shared profile").add_filter("Mikraze profile", &["mkz"]).blocking_pick_file()
+    })
+    .await
+    .map_err(err)?;
+    Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
+fn preview_mkz(path: String) -> Res<mikraze_core::share::Preview> {
+    mikraze_core::share::preview(std::path::Path::new(&path)).map_err(err)
+}
+
+#[tauri::command]
+async fn import_mkz(app: AppHandle, state: State<'_, AppState>, path: String, name: String) -> Res<ProfileResult> {
+    activation::require(&state.paths).map_err(err)?;
+    let _guard = state.edit_lock.lock().await;
+    let rep = reporter(&app, "import-mkz");
+    let (profile, report) = mikraze_core::share::import(&state.net, &state.paths, std::path::Path::new(&path), &name, state.vulkan, &rep)
+        .await
+        .map_err(err)?;
+    Ok(ProfileResult { profile, report })
 }
 
 #[tauri::command]
@@ -894,6 +954,17 @@ fn main() {
     #[cfg(windows)]
     set_app_user_model_id();
     tauri::Builder::default()
+        // Must come first: a second start (e.g. double-clicking a .mkz) goes to the open window.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            if let Some(f) = mkz_arg(&argv) {
+                let _ = app.emit("open-mkz", f);
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -944,6 +1015,10 @@ fn main() {
             select_account,
             open_prism_accounts,
             playtimes,
+            export_profile,
+            pick_mkz,
+            preview_mkz,
+            import_mkz,
             account_skins,
             launch_game,
             prism_status,

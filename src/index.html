@@ -118,6 +118,7 @@
               <button data-sub="crash-reports">💥 Crash reports</button>
             </div>
           </div>
+          <button id="share-btn" class="folder-btn share-btn" title="Share this profile as a .mkz file"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></button>
           <div class="play-wrap">
             <button id="play-btn" class="play">
               <span class="play-fill" id="play-fill"></span>
@@ -426,6 +427,48 @@
   </dialog>
 
   <!-- Import -->
+  <dialog id="dlg-export">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Share profile</h2>
+      <p class="hint">Saves <b id="ex-name"></b> as one <b>.mkz</b> file. Send it to a friend: they open it in Mikraze (Import → Open .mkz, drag it onto the window, or double-click it) and get the same version, mods and settings. Mods from Modrinth are downloaded fresh on their side, so the file stays small. Your account and logins are never included.</p>
+      <div class="ex-opts">
+        <label class="check"><input type="checkbox" id="ex-settings" checked /> Settings &amp; keybinds <small>options.txt</small></label>
+        <label class="check"><input type="checkbox" id="ex-servers" checked /> Server list</label>
+        <label class="check"><input type="checkbox" id="ex-configs" checked /> Mod configs <small>config folder</small></label>
+        <label class="check"><input type="checkbox" id="ex-packs" checked /> Resource &amp; shader packs</label>
+        <label class="check"><input type="checkbox" id="ex-worlds" /> Worlds <small id="ex-worlds-n"></small></label>
+        <label class="check"><input type="checkbox" id="ex-bundle" /> Put Modrinth mods in the file too <small>bigger, works without internet</small></label>
+      </div>
+      <div class="ex-status hidden" id="ex-status"><span class="on-spinner"></span><span id="ex-status-text">Packing…</span></div>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Cancel</button>
+        <button type="button" id="ex-go" class="btn hot">Save .mkz…</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-mkz">
+    <form method="dialog" class="form">
+      <h2 class="hot-text">Shared profile</h2>
+      <p class="hint" id="mkz-from"></p>
+      <div class="mkz-card">
+        <div class="mkz-ver" id="mkz-ver"></div>
+        <div class="mkz-info">
+          <label>Profile name <input id="mkz-name" maxlength="40" /></label>
+          <div class="mkz-chips" id="mkz-chips"></div>
+        </div>
+      </div>
+      <p class="hint" id="mkz-note"></p>
+      <div class="ex-status hidden" id="mkz-status"><span class="on-spinner"></span><span id="mkz-status-text">Importing…</span></div>
+      <div class="row end">
+        <button value="cancel" class="btn ghost" id="mkz-cancel">Cancel</button>
+        <button type="button" id="mkz-go" class="btn hot">Import profile</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="drop-overlay" class="drop-overlay hidden"><div><b>Drop to import</b><span>Mikraze profile (.mkz)</span></div></div>
+
   <dialog id="dlg-import" class="wide">
     <div class="form">
       <h2 class="hot-text">Import from other launchers</h2>
@@ -433,7 +476,10 @@
       <div id="imp-step1">
         <div class="row-between">
           <span id="imp-status" class="hint">Scanning your PC…</span>
-          <button id="imp-browse" class="btn small">📁 Browse folder…</button>
+          <span class="row-gap">
+            <button id="imp-mkz" class="btn small hot">📦 Open .mkz file…</button>
+            <button id="imp-browse" class="btn small">📁 Browse folder…</button>
+          </span>
         </div>
         <div id="imp-list" class="imp-list"></div>
         <fieldset>
