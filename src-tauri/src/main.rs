@@ -221,9 +221,14 @@ async fn search(
 async fn install(state: State<'_, AppState>, profile_id: String, project_id: String, kind: ContentKind) -> Res<ProfileResult> {
     let _guard = state.edit_lock.lock().await;
     let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
-    let report = modrinth::install(&state.net, &state.paths, &mut p, &project_id, kind, false)
+    let mut report = modrinth::install(&state.net, &state.paths, &mut p, &project_id, kind, false)
         .await
         .map_err(err)?;
+    if kind == ContentKind::Shader {
+        let iris = modrinth::ensure_iris(&state.net, &state.paths, &mut p).await;
+        report.installed.extend(iris.installed);
+        report.skipped.extend(iris.skipped);
+    }
     Ok(ProfileResult { profile: p, report })
 }
 

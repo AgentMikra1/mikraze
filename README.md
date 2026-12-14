@@ -28,7 +28,10 @@ It's built with Tauri (Rust + your system's own WebView2), so the installer is a
   - 26.2 and newer: Minecraft has Vulkan built in (Polydium still adds optimizations).
   - No Vulkan support: falls back to OpenGL + Sodium automatically.
   - Each profile can be set to Auto, Vulkan or OpenGL (use OpenGL for Iris shaders).
-- **Built-in Modrinth browser** for mods, resource packs and **⚡ Performance**: every Fabric performance
+- **Built-in Modrinth browser** for mods, resource packs, **✨ Shaders** and **⚡ Performance**. Shaders: every
+  Iris/OptiFine shader pack for the profile's version (about 740 for 1.21.11); installing one also adds the
+  Iris mod (and Sodium, unless it's already there), and on a Vulkan profile Mikraze offers to switch it to
+  OpenGL, which Iris needs. Shader packs show in the profile's Resource packs tab. Performance: every Fabric performance
   mod on Modrinth (the "optimization" category, about 1,400 for 1.21.11), filtered to your profile's version;
   the boost-set mods are tagged BOOST.
   Required dependencies (like Fabric API) install automatically. You can switch content on/off or remove it.

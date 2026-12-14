@@ -180,6 +180,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A shader pack lands in shaderpacks and brings Iris; Sodium that's already there as an
+    /// imported jar is not added twice. Runs only when MIKRAZE_TEST_MODRINTH is set.
+    #[tokio::test]
+    async fn shader_brings_iris_once() {
+        if std::env::var("MIKRAZE_TEST_MODRINTH").is_err() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("mikraze-shader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = Paths::new(tmp.clone());
+        let mut p = Profile::new("S", "1.21.11", "0.20.1", Renderer::OpenGl, 4096);
+        let game = paths.game_dir(&p.id);
+        jar(&game.join("mods/sodium-imported.jar"), r#"{"id":"sodium","version":"0.8.0","name":"Sodium"}"#);
+        p.content.push(local("sodium-imported.jar"));
+        let net = Net::new().unwrap();
+        let mut rep = modrinth::install(&net, &paths, &mut p, "complementary-reimagined", ContentKind::Shader, false).await.unwrap();
+        let iris = modrinth::ensure_iris(&net, &paths, &mut p).await;
+        rep.installed.extend(iris.installed);
+        println!("{:?}", rep);
+        assert!(game.join("shaderpacks/complementary-reimagined-1.0.0.zip").exists());
+        assert!(game.join("mods/iris-1.0.0.jar").exists());
+        assert!(!game.join("mods/sodium-1.0.0.jar").exists(), "Sodium already there as an imported jar");
+        assert_eq!(rep.installed, vec!["Complementary-Reimagined", "Iris"]);
+        assert!(p.content.iter().any(|c| c.kind == ContentKind::Shader));
+        // Second pack: Iris is already there, nothing else added.
+        assert!(modrinth::ensure_iris(&net, &paths, &mut p).await.installed.is_empty());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn spots_conflicts_in_imported_profiles() {
         let mut p = Profile::new("Imported", "1.21.11", "0.20.1", Renderer::Auto, 4096);

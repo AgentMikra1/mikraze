@@ -29,6 +29,8 @@ impl Renderer {
 pub enum ContentKind {
     Mod,
     ResourcePack,
+    /// Shader pack (loaded by the Iris mod).
+    Shader,
 }
 
 impl ContentKind {
@@ -36,12 +38,14 @@ impl ContentKind {
         match self {
             ContentKind::Mod => "mods",
             ContentKind::ResourcePack => "resourcepacks",
+            ContentKind::Shader => "shaderpacks",
         }
     }
     pub fn project_type(self) -> &'static str {
         match self {
             ContentKind::Mod => "mod",
             ContentKind::ResourcePack => "resourcepack",
+            ContentKind::Shader => "shader",
         }
     }
 }

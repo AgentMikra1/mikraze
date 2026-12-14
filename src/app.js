@@ -211,6 +211,8 @@ function renderContent(p) {
   const packs = p.content.filter((c) => c.kind === "resourcepack");
   $("mods-list").innerHTML = mods.length ? mods.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No mods yet. Find some in Browse Modrinth.</p>';
   $("packs-list").innerHTML = packs.length ? packs.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No resource packs yet. Find some in Browse Modrinth.</p>';
+  const shaders = p.content.filter((c) => c.kind === "shader");
+  $("shaders-list").innerHTML = shaders.length ? shaders.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No shader packs yet. Find some in Browse Modrinth → Shaders.</p>';
 }
 
 function renderProfileSettings(p) {
@@ -231,6 +233,20 @@ function setProgress(p) {
   if (!p) { $("play-fill").style.width = "0"; if (profile()) renderPlay(profile()); return; }
   $("play-sub").textContent = p.total > 1 ? `${p.stage} · ${Math.round((p.done / p.total) * 100)}%` : p.stage;
   $("play-fill").style.width = p.total ? `${Math.round((p.done / p.total) * 100)}%` : "0%";
+}
+
+/** Iris (shaders) only works on OpenGL: offer to switch a Vulkan profile. */
+async function offerOpenGl(p) {
+  if (!usesVulkan(p)) return;
+  const extra = vanillaVulkan(p.mc_version) ? " In game, also set Video Settings → Graphics API to OpenGL." : "";
+  const yes = await ask("Switch to OpenGL?", `Shaders run through Iris, which needs OpenGL. "${p.name}" is set to use Vulkan. Switch this profile to OpenGL? You can change it back in Profile settings.${extra}`, "Switch to OpenGL");
+  if (!yes) return;
+  try {
+    const res = await call("update_profile", { id: p.id, name: null, ramMb: null, renderer: "opengl", joinServer: null });
+    upsertProfile(res.profile);
+    renderProfile();
+    toast("Switched to OpenGL", "Shaders will work on this profile now.");
+  } catch {}
 }
 
 // ---------- browse ----------
@@ -258,6 +274,8 @@ async function runSearch(append = false) {
   state.browse.total = res.total_hits;
   $("browse-hint").innerHTML = perfTab
     ? `<b>${fmtNum(res.total_hits)}</b> performance mods on Modrinth for Minecraft ${esc(p.mc_version)} (Fabric). <span class="boost-tag">BOOST</span> = in Mikraze's boost set. Anything that clashes with this profile gets refused with the reason.`
+    : kind === "shader"
+    ? `<b>${fmtNum(res.total_hits)}</b> shader packs for Minecraft ${esc(p.mc_version)}. Your first pack also adds <b>Iris</b> (the shader mod). Shaders need OpenGL${usesVulkan(p) ? " — this profile uses Vulkan, so Mikraze offers to switch it when you install one" : ""}.`
     : `Showing ${kind === "mod" ? "Fabric mods" : "resource packs"} for Minecraft ${esc(p.mc_version)}.`;
   const boostSlugs = new Set((state.perfMods || []).map((m) => m[0]).concat(["polydium"]));
   const installed = new Set(p.content.map((c) => c.project_id));
@@ -1214,6 +1232,7 @@ function wire() {
       FX.burstAt(b, 40);
       renderProfile();
       reportToast(res.report, "Installed");
+      if (kind === "shader") offerOpenGl(res.profile);
     } catch {
       b.disabled = false;
       b.textContent = "Install";

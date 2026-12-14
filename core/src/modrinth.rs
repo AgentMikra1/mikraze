@@ -112,6 +112,11 @@ pub async fn search(net: &Net, kind: ContentKind, query: &str, mc: &str, offset:
     ];
     if kind == ContentKind::Mod {
         facets.push("[\"categories:fabric\"]".to_string());
+    }
+    if kind == ContentKind::Shader {
+        facets.push("[\"categories:iris\",\"categories:optifine\"]".to_string());
+    }
+    if kind == ContentKind::Mod {
         if let Some(c) = category.filter(|c| c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')) {
             facets.push(format!("[\"categories:{c}\"]"));
         }
@@ -132,6 +137,8 @@ pub async fn compatible_version(net: &Net, project: &str, kind: ContentKind, mc:
     let loaders = match kind {
         ContentKind::Mod => json_list(&["fabric"]),
         ContentKind::ResourcePack => json_list(&["minecraft"]),
+        // Iris loads both Iris and OptiFine-format packs.
+        ContentKind::Shader => json_list(&["iris", "optifine"]),
     };
     let url = format!(
         "{API}/project/{}/version?game_versions={}&loaders={loaders}",
@@ -151,6 +158,23 @@ async fn version_by_id(net: &Net, id: &str) -> Result<Version> {
     #[allow(non_snake_case)]
     let API = api();
     net.get_json(&format!("{API}/version/{id}")).await
+}
+
+/// Shader packs need the Iris mod. Adds it (with Sodium, which it needs) unless the profile
+/// already has Iris, as a Modrinth mod or as any jar that says it is Iris.
+pub async fn ensure_iris(net: &Net, paths: &Paths, profile: &mut Profile) -> InstallReport {
+    let has = profile.content.iter().any(|c| c.slug == "iris")
+        || compat::scan(paths, profile).iter().any(|m| m.meta.id == "iris" || m.meta.provides.iter().any(|p| p == "iris"));
+    if has {
+        return InstallReport::default();
+    }
+    match install(net, paths, profile, "iris", ContentKind::Mod, false).await {
+        Ok(r) => r,
+        Err(e) => InstallReport {
+            installed: vec![],
+            skipped: vec![Skipped { name: "Iris (needed for shaders)".into(), reason: e.to_string() }],
+        },
+    }
 }
 
 /// Imported mods only carry what the import could identify. Fills in what Modrinth says each

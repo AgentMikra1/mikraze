@@ -682,3 +682,5 @@ dialog:focus, dialog:focus-visible { outline: none; }
 }
 #browse-hint b { color: var(--gold); }
 #browse-results > .hint { overflow-wrap: anywhere; grid-column: 1 / -1; }
+
+.list-head { margin: 22px 0 4px; font: 700 15px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--ember); }
