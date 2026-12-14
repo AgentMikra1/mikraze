@@ -1,5 +1,7 @@
 # Mikraze
 
+> **Private pre-release.** All rights reserved. Only invited testers may use it. See [LICENSE](LICENSE).
+
 A lean Minecraft launcher in the spirit of Dawn/Feather, without the extras you don't use,
 wrapped in one loud theme: **blaze** (animated embers, fire gradients, glow, motion everywhere).
 It's built with Tauri (Rust + your system's own WebView2), so the installer is about 5–10 MB, not 150+ MB.
@@ -162,3 +164,7 @@ The launcher embeds `hud-mod/dist/mikraze-hud-1.21.11.jar`.
 
 - Mikraze HUD for more Minecraft versions (26.x)
 - Auto-updates and a "share profile" export
+
+## License
+
+Proprietary, all rights reserved. Invited testers only. See `LICENSE`.

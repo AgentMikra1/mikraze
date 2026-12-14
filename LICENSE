@@ -1,0 +1,28 @@
+Mikraze: Proprietary License (pre-release)
+
+Copyright (c) 2026 AgentMikra1. All rights reserved.
+
+Mikraze (the launcher, the Mikraze HUD mod and everything else in this repository,
+unless stated otherwise below) is NOT open source.
+
+You may NOT, without prior written permission from the copyright holder:
+  - use, install or run Mikraze;
+  - copy, modify, merge, publish or distribute it, in source or compiled form;
+  - sublicense or sell it, or use any part of it in another project.
+
+People the copyright holder has personally invited to test Mikraze may install and
+use the released builds for their own personal, non-commercial testing only, until
+that permission is withdrawn. Testers may not share the builds or the source code.
+
+The source being visible on GitHub does not grant any rights to it.
+
+Third-party components keep their own licenses:
+  - src/fonts/: Chakra Petch and Inter, SIL Open Font License 1.1
+    (see src/fonts/LICENSE-ChakraPetch.txt and src/fonts/LICENSE-Inter.txt)
+  - Rust crates and npm packages used to build Mikraze, under their own licenses
+  - Minecraft, Fabric and mods downloaded at runtime are not part of Mikraze and are
+    governed by their own terms (including Mojang's EULA)
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+SOFTWARE OR ITS USE.
