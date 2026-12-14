@@ -34,7 +34,9 @@ jobs:
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PUBKEY: ${{ vars.MIKRAZE_UPDATER_PUBKEY }}
+          ACTIVATION: ${{ vars.MIKRAZE_ACTIVATION_PUBKEY }}
         run: |
+          if (-not $env:ACTIVATION) { Write-Error "The MIKRAZE_ACTIVATION_PUBKEY variable is missing. Run setup-updates.bat (see README)."; exit 1 }
           if (-not $env:KEY) { Write-Error "The TAURI_SIGNING_PRIVATE_KEY secret is missing. Run setup-updates.bat (see README)."; exit 1 }
           if (-not $env:PUBKEY) { Write-Error "The MIKRAZE_UPDATER_PUBKEY variable is missing. Run setup-updates.bat (see README)."; exit 1 }
           # Where installed copies look for updates: this repository's latest release.
@@ -69,6 +71,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Baked into the app: only codes signed with your activation key unlock it.
+          MIKRAZE_ACTIVATION_PUBKEY: ${{ vars.MIKRAZE_ACTIVATION_PUBKEY }}
         with:
           tagName: v${{ steps.v.outputs.version }}
           releaseName: Mikraze v${{ steps.v.outputs.version }}

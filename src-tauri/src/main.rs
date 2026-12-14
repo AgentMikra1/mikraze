@@ -1,6 +1,7 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use mikraze_core::activation;
 use mikraze_core::auth::{self, AccountInfo, AccountStore, DeviceCode};
 use mikraze_core::launch::{self, Output};
 use mikraze_core::modrinth::{self, InstallReport, SearchResult};
@@ -75,6 +76,7 @@ struct Bootstrap {
     data_dir: String,
     prism: Option<PrismInfo>,
     version: String,
+    activation: activation::Status,
 }
 
 #[derive(Serialize)]
@@ -94,6 +96,7 @@ fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
         data_dir: state.paths.root.to_string_lossy().into_owned(),
         prism: prism::detect(&Settings::load(&state.paths).prism_exe),
         version: env!("CARGO_PKG_VERSION").to_string(),
+        activation: activation::status(&state.paths),
     }
 }
 
@@ -128,6 +131,7 @@ async fn create_profile(
     renderer: Renderer,
     ram_mb: u32,
 ) -> Res<ProfileResult> {
+    activation::require(&state.paths).map_err(err)?;
     let _guard = state.edit_lock.lock().await;
     let name = if name.trim().is_empty() { mc_version.clone() } else { name };
     let loader = fabric::latest_loader(&state.net, &mc_version).await.map_err(err)?;
@@ -336,6 +340,7 @@ fn after_launch_without_tracking(app: &AppHandle, mode: &AfterLaunch) {
 
 #[tauri::command]
 async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: String) -> Res<LaunchInfo> {
+    activation::require(&state.paths).map_err(err)?;
     if state.running.lock().unwrap().contains(&profile_id) {
         return Err("This profile is already running.".into());
     }
@@ -492,6 +497,7 @@ struct ImportResult {
 
 #[tauri::command]
 async fn run_import(app: AppHandle, state: State<'_, AppState>, source_id: String, options: ImportOptions) -> Res<ImportResult> {
+    activation::require(&state.paths).map_err(err)?;
     let source = importer::find(&state.sources.lock().unwrap(), &source_id).map_err(err)?;
     let _guard = state.edit_lock.lock().await;
     let rep = reporter(&app, &format!("import:{source_id}"));
@@ -563,6 +569,7 @@ struct ReplayLaunch {
 /// The frontend then presses Play on that profile.
 #[tauri::command]
 async fn prepare_replay(state: State<'_, AppState>, path: String) -> Res<ReplayLaunch> {
+    activation::require(&state.paths).map_err(err)?;
     let file = replay_path(&path)?;
     let kind = replays::kind_of(&file).ok_or("Not a replay file.")?;
     let (slug, mod_name) = match kind {
@@ -688,6 +695,23 @@ async fn install_update(app: AppHandle) -> Res<()> {
     app.restart();
 }
 
+// ---------------- activation ----------------
+
+#[tauri::command]
+fn activation_status(state: State<'_, AppState>) -> activation::Status {
+    activation::status(&state.paths)
+}
+
+#[tauri::command]
+fn activate(state: State<'_, AppState>, code: String) -> Res<activation::Status> {
+    activation::activate(&state.paths, &code).map_err(err)
+}
+
+#[tauri::command]
+fn create_activation_code(name: String, device_id: String) -> Res<String> {
+    activation::create_code(&name, &device_id).map_err(err)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -736,6 +760,9 @@ fn main() {
             replay_thumb,
             prepare_replay,
             check_update,
+            activation_status,
+            activate,
+            create_activation_code,
             install_update,
             reveal_replay,
             delete_replay,

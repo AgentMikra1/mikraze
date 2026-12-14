@@ -420,6 +420,51 @@ async function saveSettings() {
   toast("Settings saved");
 }
 
+// ---------- activation ----------
+function renderActivation(a) {
+  state.activation = a;
+  $("lock").classList.toggle("hidden", !a.required || a.activated);
+  $("lock-device").textContent = a.device_id;
+  $("st-device").textContent = a.device_id;
+  $("st-activation").textContent = !a.required ? "" : a.owner ? "· owner" : a.activated ? `· activated for ${a.name}` : "· not activated";
+  $("st-testers").classList.toggle("hidden", !a.owner);
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = btn.textContent;
+    btn.textContent = "Copied ✓";
+    setTimeout(() => (btn.textContent = old), 1500);
+  } catch {
+    toast("Couldn't copy", "Select the text and press Ctrl+C.", true);
+  }
+}
+
+async function tryActivate() {
+  const code = $("lock-code").value.trim();
+  const err = $("lock-error");
+  if (!code) return;
+  $("lock-go").disabled = true;
+  try {
+    const a = await call("activate", { code }, { quiet: true });
+    err.classList.add("hidden");
+    FX.burst(window.innerWidth / 2, window.innerHeight / 2, 160);
+    $("lock").classList.add("unlocking");
+    setTimeout(() => { $("lock").classList.remove("unlocking"); renderActivation(a); }, 650);
+    toast(`Welcome, ${a.name} 🔥`, "Mikraze is activated on this PC.");
+  } catch (e) {
+    err.textContent = String(e);
+    err.classList.remove("hidden");
+    const card = document.querySelector(".lock-card");
+    card.classList.remove("shake");
+    void card.offsetWidth;
+    card.classList.add("shake");
+  } finally {
+    $("lock-go").disabled = false;
+  }
+}
+
 // ---------- self-update ----------
 async function checkForUpdate(manual = false) {
   let info;
@@ -429,7 +474,7 @@ async function checkForUpdate(manual = false) {
     if (manual) $("st-update-status").textContent = "· couldn't check (offline?)";
     return;
   }
-  if (!info.configured) {
+  if (!info || !info.configured) {
     if (manual) $("st-update-status").textContent = "· in-app updates aren't set up for this build";
     return;
   }
@@ -835,6 +880,21 @@ function wire() {
   };
   $("rv-open").onclick = () => openInEditor().catch(() => {});
 
+  // activation
+  $("lock-copy").onclick = () => copyText($("lock-device").textContent, $("lock-copy"));
+  $("lock-go").onclick = tryActivate;
+  $("lock-code").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); tryActivate(); } });
+  $("tc-go").onclick = async () => {
+    try {
+      const code = await call("create_activation_code", { name: $("tc-name").value, deviceId: $("tc-device").value }, { quiet: true });
+      $("tc-code").value = code;
+      $("tc-out").classList.remove("hidden");
+    } catch (e) {
+      toast("Couldn't make a code", String(e), true);
+    }
+  };
+  $("tc-copy").onclick = () => copyText($("tc-code").value, $("tc-copy"));
+
   // updates
   $("ub-btn").onclick = installUpdate;
   $("st-check-update").onclick = () => { $("st-update-status").textContent = "· checking…"; checkForUpdate(true); };
@@ -1093,6 +1153,7 @@ function wire() {
   state.vulkan = b.vulkan;
   state.perfMods = b.perf_mods;
   state.prism = b.prism;
+  renderActivation(b.activation);
   $("st-dir").textContent = b.data_dir;
   $("st-version").textContent = "v" + b.version;
   state.current = state.profiles[0]?.id || null;

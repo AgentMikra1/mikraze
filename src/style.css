@@ -598,3 +598,41 @@ dialog.replay-dlg { max-height: 94vh; overflow-y: auto; }
 #ub-fill { display: block; height: 100%; width: 0; background: var(--fire); transition: width .2s; }
 .update-bar .btn { border-radius: 999px; }
 .update-bar { left: 196px; transform: translateY(-50%); }
+
+/* ============ invite-only lock ============ */
+.lock {
+  position: fixed; inset: 52px 0 0 0; z-index: 40; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, rgba(40, 10, 16, .92), rgba(6, 3, 5, .97) 70%);
+  backdrop-filter: blur(10px); animation: fadeIn .4s ease;
+}
+@keyframes fadeIn { from { opacity: 0; } }
+.lock.unlocking { animation: unlock .65s ease forwards; }
+@keyframes unlock { to { opacity: 0; transform: scale(1.06); filter: blur(6px); } }
+.lock-card {
+  width: 460px; max-width: 92vw; padding: 30px 30px 24px; border-radius: 22px; text-align: center;
+  background: linear-gradient(rgba(20, 11, 14, .95), rgba(20, 11, 14, .95)) padding-box, var(--fire) border-box;
+  border: 1px solid transparent; box-shadow: var(--glow), 0 30px 80px rgba(0, 0, 0, .6);
+  animation: dlg .5s cubic-bezier(.2, 1.3, .4, 1);
+}
+.lock-card.shake { animation: shake .45s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.lock-mark { width: 54px; height: 54px; margin: 0 auto 10px; animation: flicker 3.2s infinite; }
+.lock-mark .flame-m { width: 100%; height: 100%; }
+.lock h1 { margin: 0; font: 700 32px var(--head); letter-spacing: .2em; padding-left: .2em; }
+.lock-sub { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 8px 0 18px; }
+.lock-sub b { color: var(--text); }
+.lock-label { text-align: left; font: 600 11px var(--head); letter-spacing: .16em; text-transform: uppercase; color: var(--ember); margin: 0 0 6px; }
+.device-box {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 10px 10px 16px; margin-bottom: 16px;
+  border-radius: 12px; background: rgba(0, 0, 0, .45); border: 1px solid var(--edge-hot);
+}
+.device-box span { font: 700 20px/1 Consolas, "Cascadia Mono", monospace; letter-spacing: .08em; color: var(--gold); text-shadow: 0 0 16px rgba(255, 194, 61, .45); user-select: text; }
+.lock textarea, .tc-out textarea {
+  width: 100%; resize: none; font: 12px/1.45 Consolas, monospace; color: var(--text); background: rgba(0, 0, 0, .45);
+  border: 1px solid var(--edge); border-radius: 12px; padding: 10px 12px; outline: none; word-break: break-all; margin-bottom: 12px;
+}
+.lock textarea:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255, 90, 31, .2); }
+.lock-error { color: #ff7a8a; font-size: 13px; margin: -4px 0 12px; }
+.lock-foot { color: var(--dim); font-size: 12px; margin: 12px 0 0; }
+.tc-out { display: flex; flex-direction: column; gap: 6px; }
+.tc-out textarea { margin: 0; color: var(--gold); }

@@ -1,5 +1,6 @@
 //! Mikraze engine. Everything that isn't UI lives here so it can be tested without a window.
 
+pub mod activation;
 pub mod auth;
 pub mod fabric;
 pub mod hud;

@@ -70,7 +70,8 @@ One-time setup (about 15 minutes):
    to be able to download the releases.
 3. Double-click **`setup-updates.bat`** and type your repo (like `yourname/mikraze`). It creates your
    signing key on your PC and walks you through two pastes on GitHub pages it opens:
-   the secret `TAURI_SIGNING_PRIVATE_KEY` (private key) and the variable `MIKRAZE_UPDATER_PUBKEY` (public key).
+   the secret `TAURI_SIGNING_PRIVATE_KEY` (private key) and the variables `MIKRAZE_UPDATER_PUBKEY`
+   and `MIKRAZE_ACTIVATION_PUBKEY` (public keys). It also creates your activation key (see below).
 4. Push a version (GitHub Desktop: **Commit → Push**). GitHub builds Mikraze (first time about 15–20 min,
    watch it under **Actions**) and publishes it under **Releases**.
 5. Send your friend the Releases link. He downloads `Mikraze_x.y.z_x64-setup.exe` and installs it.
@@ -142,6 +143,24 @@ Offline accounts work right away for singleplayer and offline-mode servers. For 
 - `src/`: the UI (plain HTML/CSS/JS, no framework).
 
 Change the performance mod list in `core/src/perf.rs`.
+
+## Invite-only activation
+
+Release builds open on a lock screen until they're activated. Each PC shows its **Device ID**
+(like `7K3M-Q9TX-2B8R-H4WD`, a hash of the machine's own ID). To invite someone:
+
+1. They send you the Device ID from their lock screen (it has a Copy button).
+2. In **your** Mikraze: Settings → **Testers** → their name + Device ID → **Create code** → Copy.
+3. They paste the code once. Mikraze stays activated on that PC, including after updates and reinstalls.
+
+A code only works on the PC it was made for, so sharing it, or the installer, doesn't let anyone
+else in. Codes are signed with `%USERPROFILE%\.mikraze-keys\activation.key`, which only exists on your
+PC. Your own Mikraze unlocks automatically because of it, and the Testers panel only shows there.
+Local builds (`build-windows.bat`) have no lock.
+
+Limits: this keeps out people who get the installer or a code. It doesn't stop a skilled programmer
+from modifying the app, and anyone with the source code could build an unlocked copy, which is a
+reason to make the source repo private.
 
 ## Mikraze HUD (Right Shift menu)
 

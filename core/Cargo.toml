@@ -1,6 +1,6 @@
 [package]
 name = "mikraze-core"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Launcher engine for Mikraze: installs Minecraft + Fabric, manages profiles, talks to Modrinth."
 
@@ -20,6 +20,10 @@ ash = { version = "0.38", default-features = false, features = ["loaded", "debug
 urlencoding = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 base64 = "0.22"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+rand = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 junction = "1"
+winreg = "0.52"

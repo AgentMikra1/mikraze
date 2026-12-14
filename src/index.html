@@ -24,6 +24,25 @@
     <div class="splash-line"></div>
   </div>
 
+  <!-- Invite-only lock screen -->
+  <div id="lock" class="lock hidden">
+    <div class="lock-card">
+      <div class="lock-mark"><div class="flame-m"></div></div>
+      <h1 class="hot-text">INVITE ONLY</h1>
+      <p class="lock-sub">Mikraze is in private testing. Send your <b>Device ID</b> to the person who invited you, and they'll send you an activation code.</p>
+      <div class="lock-label">Your Device ID</div>
+      <div class="device-box">
+        <span id="lock-device"></span>
+        <button id="lock-copy" class="btn small">Copy</button>
+      </div>
+      <div class="lock-label">Activation code</div>
+      <textarea id="lock-code" rows="3" placeholder="Paste your MKZ.… code here" spellcheck="false"></textarea>
+      <div id="lock-error" class="lock-error hidden"></div>
+      <button id="lock-go" class="btn hot big full">Activate 🔥</button>
+      <p class="lock-foot">You only do this once. The code only works on this PC.</p>
+    </div>
+  </div>
+
   <!-- Custom title bar -->
   <header class="titlebar" data-tauri-drag-region>
     <div class="wordmark" data-tauri-drag-region>
@@ -277,11 +296,25 @@
         <label class="check"><input type="radio" name="fx" value="lite" /> Lite (no background embers)</label>
         <label class="check"><input type="radio" name="fx" value="off" /> Off (no animations)</label>
       </fieldset>
+      <fieldset id="st-testers" class="hidden">
+        <legend>Testers (only on your PC)</legend>
+        <p class="hint" style="margin:0">Make an activation code for a friend: ask for the Device ID shown on his lock screen.</p>
+        <div class="prism-row">
+          <label>Name <input id="tc-name" placeholder="Friend's name" /></label>
+          <label>Device ID <input id="tc-device" placeholder="7K3M-Q9TX-2B8R-H4WD" spellcheck="false" /></label>
+        </div>
+        <div class="row"><button type="button" id="tc-go" class="btn hot small">Create code</button><span class="grow"></span></div>
+        <div id="tc-out" class="tc-out hidden">
+          <textarea id="tc-code" rows="3" readonly></textarea>
+          <button type="button" id="tc-copy" class="btn small">Copy code</button>
+        </div>
+      </fieldset>
       <details>
         <summary>Advanced</summary>
         <label>Custom Java path <input id="st-java" placeholder="Empty = Mojang's Java (recommended)" spellcheck="false" /></label>
         <label>Extra JVM flags <input id="st-jvm" spellcheck="false" /></label>
         <p class="hint">Data folder: <code id="st-dir"></code></p>
+        <p class="hint">Device ID: <code id="st-device"></code> <span id="st-activation"></span></p>
         <div class="row">
           <p class="hint" style="margin:0">Mikraze <b id="st-version"></b> <span id="st-update-status"></span></p>
           <span class="grow"></span>
