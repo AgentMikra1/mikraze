@@ -92,6 +92,9 @@ pub struct Profile {
     /// The user removed the Mikraze HUD mod from this profile, so don't add it back.
     #[serde(default)]
     pub hud_opt_out: bool,
+    /// You removed Fabric API on purpose: don't add it back.
+    #[serde(default)]
+    pub fabric_api_opt_out: bool,
     /// Seconds played when the game was started directly by Mikraze (Prism keeps its own count).
     #[serde(default)]
     pub play_seconds: u64,
@@ -111,6 +114,7 @@ impl Profile {
             content: vec![],
             join_server: String::new(),
             hud_opt_out: false,
+            fabric_api_opt_out: false,
             play_seconds: 0,
         }
     }
@@ -192,6 +196,9 @@ pub fn set_enabled(paths: &Paths, p: &mut Profile, project_id: &str, enabled: bo
 pub fn remove_content(paths: &Paths, p: &mut Profile, project_id: &str) -> Result<()> {
     if project_id == crate::hud::PROJECT_ID {
         p.hud_opt_out = true;
+    }
+    if project_id == crate::perf::FABRIC_API_ID || p.content.iter().any(|c| c.project_id == project_id && c.slug == "fabric-api") {
+        p.fabric_api_opt_out = true;
     }
     if let Some(idx) = p.content.iter().position(|c| c.project_id == project_id) {
         let path = p.content_path(paths, &p.content[idx]);

@@ -371,6 +371,7 @@ async fn reapply_perf(app: AppHandle, state: State<'_, AppState>, id: String) ->
     let _guard = state.edit_lock.lock().await;
     let mut p = profiles::load(&state.paths, &id).map_err(err)?;
     p.hud_opt_out = false; // "Re-check boosts" also brings the HUD back if it was removed
+    p.fabric_api_opt_out = false; // ...and Fabric API
     let rep = reporter(&app, &id);
     let use_vk = p.renderer.uses_vulkan(state.vulkan);
     let report = perf::apply(&state.net, &state.paths, &mut p, use_vk, &rep).await.map_err(err)?;
@@ -630,6 +631,8 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         // Keep the Mikraze HUD present and up to date (it ships inside the launcher).
         let _guard = state.edit_lock.lock().await;
         let _ = mikraze_core::hud::ensure(&state.net, &state.paths, &mut profile).await;
+        // Every Fabric profile has Fabric API (unless you removed it on purpose).
+        let _ = perf::ensure_fabric_api(&state.net, &state.paths, &mut profile).await;
     }
     let mut store = AccountStore::load(&state.paths);
 

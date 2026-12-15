@@ -1,7 +1,6 @@
 //! The Mikraze HUD mod (Right Shift menu). The jar is built into the launcher and copied into
 //! profiles whose Minecraft version it supports.
 
-use crate::modrinth;
 use crate::net::Net;
 use crate::paths::Paths;
 use crate::profiles::{self, ContentEntry, ContentKind, Profile};
@@ -59,10 +58,9 @@ pub async fn ensure(net: &Net, paths: &Paths, profile: &mut Profile) -> Result<b
         std::fs::write(&path, jar)?;
     }
     profile.content.push(entry);
-    if !profile.content.iter().any(|c| c.slug == "fabric-api") {
-        let _ = modrinth::install(net, paths, profile, "fabric-api", ContentKind::Mod, true).await;
-    }
     profiles::save(paths, profile)?;
+    // The HUD needs Fabric API (added as a normal mod).
+    let _ = crate::perf::ensure_fabric_api(net, paths, profile).await;
     Ok(true)
 }
 

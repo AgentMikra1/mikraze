@@ -362,7 +362,7 @@ function renderBoostBanner(p) {
   $("boost-banner").classList.toggle("hidden", !show);
   if (show) {
     const names = state.perfMods.map(([slug]) => slug.replace(/-/g, " ")).join(", ");
-    $("bb-sub").textContent = `Adds ${names}${usesVulkan(p) ? " + Polydium (Vulkan)" : ""}${p.mc_version === "1.21.11" ? " + the Right Shift menu" : ""}. Only versions that work with Minecraft ${p.mc_version} and your other mods are added. Your own mods stay as they are.`;
+    $("bb-sub").textContent = `Adds Fabric API, ${names}${usesVulkan(p) ? " + Polydium (Vulkan)" : ""}${p.mc_version === "1.21.11" ? " + the Right Shift menu" : ""}. Only versions that work with Minecraft ${p.mc_version} and your other mods are added. Your own mods stay as they are.`;
   }
 }
 
@@ -526,7 +526,7 @@ function openNewProfile() {
   $("np-ram-val").textContent = mb(npRam);
   $("np-ram-hint").textContent = state.pc && state.settings.adapt_to_pc !== false ? `Picked for this PC (${state.pc.tier_label}, ${gbText(state.pc.specs.ram_mb)} RAM). Video settings are tuned too.` : "";
   FX.paintRange($("np-ram"));
-  $("np-perf").textContent = "Auto-added: " + state.perfMods.map(([slug]) => slug).join(", ") + " + Polydium when using Vulkan. Anything without a build for your version is skipped.";
+  $("np-perf").textContent = "Auto-added: Fabric API, " + state.perfMods.map(([slug]) => slug).join(", ") + " + Polydium when using Vulkan. Anything without a build for your version is skipped.";
   $("dlg-new").showModal();
   loadVersions();
 }

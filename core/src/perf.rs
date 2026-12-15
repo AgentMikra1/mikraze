@@ -20,6 +20,40 @@ pub const PERF_MODS: &[(&str, &str)] = &[
     ("scalablelux", "Faster lighting"),
 ];
 
+/// Fabric API's Modrinth project id. Almost every Fabric mod needs it, so every Fabric profile
+/// gets it as a normal mod (like other launchers do).
+pub const FABRIC_API_ID: &str = "P7dR8mSH";
+
+/// Makes sure Fabric API is in the profile, as a normal mod (not a boost). Skips it when you
+/// removed it on purpose or a jar in the mods folder already is Fabric API (e.g. imported).
+/// Returns true when it was added.
+pub async fn ensure_fabric_api(net: &Net, paths: &Paths, profile: &mut Profile) -> Result<bool> {
+    let is_fapi = |c: &crate::profiles::ContentEntry| c.project_id == FABRIC_API_ID || c.slug == "fabric-api";
+    if let Some(c) = profile.content.iter_mut().find(|c| is_fapi(c)) {
+        // Older Mikraze added it as a hidden dependency of the HUD: show it as a normal mod.
+        if c.auto || c.dependency {
+            c.auto = false;
+            c.dependency = false;
+            profiles::save(paths, profile)?;
+        }
+        return Ok(false);
+    }
+    if profile.fabric_api_opt_out {
+        return Ok(false);
+    }
+    let on_disk = crate::compat::scan(paths, profile);
+    if on_disk.iter().any(|i| i.meta.id == "fabric-api" || i.meta.provides.iter().any(|p| p == "fabric-api" || p == "fabric")) {
+        return Ok(false);
+    }
+    modrinth::install(net, paths, profile, "fabric-api", ContentKind::Mod, true).await?;
+    for c in profile.content.iter_mut().filter(|c| is_fapi(c)) {
+        c.auto = false;
+        c.dependency = false;
+    }
+    profiles::save(paths, profile)?;
+    Ok(profile.content.iter().any(|c| is_fapi(c)))
+}
+
 /// Vulkan backend (1.21.11-26.1.x) and extra optimizations on 26.2+.
 pub const VULKAN_MOD: &str = "polydium";
 
@@ -59,6 +93,13 @@ pub async fn apply(
     }
     let total = list.len() as u64;
     let mut out = InstallReport::default();
+    // Fabric API first: most mods (and the HUD) need it.
+    report(reporter, "Adding Fabric API", 0, total);
+    match ensure_fabric_api(net, paths, profile).await {
+        Ok(true) => out.installed.push("Fabric API".into()),
+        Ok(false) => {}
+        Err(e) => out.skipped.push(modrinth::Skipped { name: "Fabric API".into(), reason: e.to_string() }),
+    }
     for (i, slug) in list.iter().enumerate() {
         report(reporter, &format!("Adding performance mods ({slug})"), i as u64, total);
         if let Some(reason) = conflict(profile, slug) {
@@ -120,6 +161,41 @@ mod tests {
         w.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default()).unwrap();
         std::io::Write::write_all(&mut w, json.as_bytes()).unwrap();
         w.finish().unwrap();
+    }
+
+    #[tokio::test]
+    async fn fabric_api_is_a_normal_mod_and_respects_removal() {
+        let tmp = std::env::temp_dir().join(format!("mkz-fapi-{}", uuid::Uuid::new_v4()));
+        let paths = Paths::new(&tmp);
+        let net = Net::new().unwrap();
+        // Old Mikraze: added as a hidden HUD dependency -> becomes a normal mod, nothing downloaded.
+        let mut p = Profile::new("A", "1.21.11", "0.20.1", Renderer::Auto, 4096);
+        let mut e = local("fabric-api-0.141.7.jar");
+        e.project_id = FABRIC_API_ID.into();
+        e.slug = "fabric-api".into();
+        e.auto = true;
+        e.dependency = true;
+        p.content.push(e);
+        assert!(!ensure_fabric_api(&net, &paths, &mut p).await.unwrap());
+        let c = &p.content[0];
+        assert!(!c.auto && !c.dependency);
+        // Imported profile with a plain Fabric API jar: not added twice.
+        let mut q = Profile::new("B", "1.21.11", "0.20.1", Renderer::Auto, 4096);
+        crate::profiles::save(&paths, &q).unwrap();
+        jar(&paths.game_dir(&q.id).join("mods/fabric-api-0.141.7+1.21.11.jar"), r#"{"id":"fabric-api","version":"0.141.7"}"#);
+        assert!(!ensure_fabric_api(&net, &paths, &mut q).await.unwrap());
+        assert!(q.content.is_empty());
+        // Removed on purpose: stays removed.
+        let mut r = Profile::new("C", "1.21.11", "0.20.1", Renderer::Auto, 4096);
+        let mut e = local("fabric-api.jar");
+        e.project_id = FABRIC_API_ID.into();
+        e.slug = "fabric-api".into();
+        r.content.push(e);
+        crate::profiles::save(&paths, &r).unwrap();
+        crate::profiles::remove_content(&paths, &mut r, FABRIC_API_ID).unwrap();
+        assert!(r.fabric_api_opt_out);
+        assert!(!ensure_fabric_api(&net, &paths, &mut r).await.unwrap());
+        let _ = std::fs::remove_dir_all(tmp);
     }
 
     /// Boosts on an imported profile, against a fake Modrinth (tests/fake_modrinth.py style).
