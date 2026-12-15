@@ -27,7 +27,7 @@ public final class ReplayOpener {
 
 	public static void register() {
 		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-			if (checked || !(screen instanceof TitleScreen)) return;
+			if (checked || !(screen instanceof TitleScreen || screen instanceof dev.mikraze.hud.gui.MikrazeTitleScreen)) return;
 			checked = true;
 			Path request = FabricLoader.getInstance().getGameDir().resolve(REQUEST_FILE);
 			if (!Files.exists(request)) return;

@@ -12,6 +12,7 @@
     "ItemInHandRendererMixin",
     "LevelMixin",
     "LightTextureMixin",
+    "MinecraftMixin",
     "MouseHandlerMixin",
     "ScreenEffectRendererMixin"
   ],

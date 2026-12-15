@@ -7,7 +7,7 @@ use crate::profiles::{self, ContentEntry, ContentKind, Profile};
 use anyhow::Result;
 
 pub const PROJECT_ID: &str = "mikraze:hud";
-pub const VERSION: &str = "0.3.0";
+pub const VERSION: &str = "0.4.0";
 
 /// (Minecraft version, jar bytes)
 const BUILDS: &[(&str, &[u8])] = &[("1.21.11", include_bytes!("../../hud-mod/dist/mikraze-hud-1.21.11.jar"))];

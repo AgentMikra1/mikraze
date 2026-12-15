@@ -30,6 +30,8 @@ public class MikrazeHud implements ClientModInitializer {
 	public void onInitializeClient() {
 		Config.load();
 		ReplayOpener.register();
+		TitleGate.register();
+		dev.mikraze.hud.util.Recent.register();
 		CombatTracker.register();
 		KeyBindingHelper.registerKeyBinding(MENU_KEY);
 		KeyBindingHelper.registerKeyBinding(ZOOM_KEY);

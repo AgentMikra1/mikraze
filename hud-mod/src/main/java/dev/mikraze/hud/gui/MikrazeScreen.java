@@ -148,15 +148,16 @@ public class MikrazeScreen extends Screen {
 		// Footer
 		int fy = py + ph - 26;
 		Theme.fireBar(g, px + 10, fy - 6, pw - 20, 1, shift + 0.3f, 0.25f);
-		String edit = "Edit HUD layout";
+		boolean canEdit = minecraft.level != null;
+		String edit = canEdit ? "Edit HUD layout" : "Join a world to edit HUD";
 		int ew = f.width(edit) + 20;
-		boolean eh = in(lmx, lmy, px + 12, fy, ew, 18);
+		boolean eh = canEdit && in(lmx, lmy, px + 12, fy, ew, 18);
 		if (eh) Theme.glow(g, px + 12, fy, ew, 18, Theme.EMBER, 0.8f);
-		Theme.rect(g, px + 12, fy, ew, 18, 0xFF000000, 4);
-		for (int i = 0; i < ew; i++)
+		Theme.rect(g, px + 12, fy, ew, 18, canEdit ? 0xFF000000 : 0x40FFFFFF, 4);
+		if (canEdit) for (int i = 0; i < ew; i++)
 			g.fill(px + 12 + i, fy + (i == 0 || i == ew - 1 ? 1 : 0), px + 13 + i, fy + 18 - (i == 0 || i == ew - 1 ? 1 : 0), Theme.flowing(i / (float) ew * 0.5f, 0.25f));
-		g.drawString(f, edit, px + 22, fy + 5, 0xFF1A0606, false);
-		hits.add(new Hit(px + 12, fy, ew, 18, 0, () -> minecraft.setScreen(new HudEditorScreen(this))));
+		g.drawString(f, edit, px + 22, fy + 5, canEdit ? 0xFF1A0606 : Theme.MUTED, false);
+		if (canEdit) hits.add(new Hit(px + 12, fy, ew, 18, 0, () -> minecraft.setScreen(new HudEditorScreen(this))));
 		// Search box
 		int sx = px + 12 + ew + 8, sw = Math.min(150, pw - ew - 90);
 		Theme.rect(g, sx, fy, sw, 18, query.isEmpty() ? 0x40000000 : 0x80000000, 4);

@@ -3,6 +3,17 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.9.7",
+    title: "A Mikraze home screen in game",
+    items: [
+      ["🌅", "New main menu", "Minecraft's title screen is now Mikraze's: an amber pixel sunset that moves with your mouse, and new Singleplayer, Multiplayer, Realms, Options and Quit buttons."],
+      ["⏯", "Jump back in", "Your last world and last server sit on the home screen. One click loads the world or joins the server."],
+      ["🎚", "Quick toggles", "Turn FPS, Keystrokes, Fullbright, Sprint, Low Fire and CPS on or off before you even join, or open the full Mikraze menu."],
+      ["🖼", "Your own background", "The picture button (top right) switches between the Mikraze sunset, Minecraft's panorama, or your own image: put a background.png in the folder it opens."],
+      ["↩", "Classic menu", "Need the old title screen (for buttons other mods add there)? It's one click away, and you can turn the new one off under Visual → Mikraze Home Screen."],
+    ],
+  },
+  {
     version: "0.9.6",
     title: "What's new",
     items: [

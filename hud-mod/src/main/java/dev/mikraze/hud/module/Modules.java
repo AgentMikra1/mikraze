@@ -41,6 +41,7 @@ public final class Modules {
 	public static final VisualModules.NoHurtCam NO_HURT_CAM = new VisualModules.NoHurtCam();
 	public static final WorldModules.CleanOverlays CLEAN_OVERLAYS = new WorldModules.CleanOverlays();
 	public static final WorldModules.Scoreboard SCOREBOARD = new WorldModules.Scoreboard();
+	public static final TitleMenu TITLE_MENU = new TitleMenu();
 	// World
 	public static final TimeChanger TIME_CHANGER = new TimeChanger();
 	public static final WorldModules.ClearWeather CLEAR_WEATHER = new WorldModules.ClearWeather();
@@ -54,7 +55,7 @@ public final class Modules {
 		HUD_THEME, FPS, CPS, KEYSTROKES, ARMOR, POTIONS, COORDS, COMPASS, PING, CLOCK,
 		SPEED, BIOME, DAY, SERVER, MEMORY, SESSION, LIGHT, SATURATION,
 		COMBO, REACH, COOLDOWNS, ITEM_COUNTER, HIDE_TOTEM,
-		CROSSHAIR, FULLBRIGHT, LOW_FIRE, LOW_SHIELD, NO_HURT_CAM, CLEAN_OVERLAYS, SCOREBOARD,
+		CROSSHAIR, FULLBRIGHT, LOW_FIRE, LOW_SHIELD, NO_HURT_CAM, CLEAN_OVERLAYS, SCOREBOARD, TITLE_MENU,
 		TIME_CHANGER, CLEAR_WEATHER,
 		ZOOM, FREELOOK, TOGGLE_SPRINT, CHAT_TIME);
 
