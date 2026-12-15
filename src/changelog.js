@@ -3,6 +3,13 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.10.0",
+    title: "The HUD updates itself",
+    items: [
+      ["🔄", "Always the newest Mikraze HUD", "When Mikraze updates, every 1.21.11 profile gets the new HUD right away, even ones you start from Prism. Old leftover copies are cleaned up."],
+    ],
+  },
+  {
     version: "0.9.9",
     title: "Spot Mikraze players in tab",
     items: [

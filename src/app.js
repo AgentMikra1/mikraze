@@ -1454,6 +1454,10 @@ function wire() {
   $("imp-mkz").onclick = () => openMkz(null);
   $("mkz-go").onclick = doImportMkz;
   listen("open-mkz", (e) => openMkz(e.payload));
+  // The HUD mod was updated in the background after a Mikraze update: show the new mod list.
+  listen("profiles-changed", async () => {
+    try { state.profiles = (await call("bootstrap")).profiles; renderProfile(); } catch {}
+  });
   // Drag a .mkz onto the window.
   listen("tauri://drag-enter", (e) => { if ((e.payload.paths || []).some((x) => x.toLowerCase().endsWith(".mkz"))) $("drop-overlay").classList.remove("hidden"); });
   listen("tauri://drag-leave", () => $("drop-overlay").classList.add("hidden"));

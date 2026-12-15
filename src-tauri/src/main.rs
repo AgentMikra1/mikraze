@@ -1510,6 +1510,17 @@ fn main() {
             #[cfg(windows)]
             refresh_icon_cache_after_update(&app.state::<AppState>().paths.root);
             watch_activation(app.handle().clone());
+            // The HUD mod ships inside Mikraze: update it in every profile as soon as Mikraze
+            // itself is updated (and tidy up old copies), whichever launcher starts the game.
+            let h = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let st = h.state::<AppState>();
+                let _guard = st.edit_lock.lock().await;
+                let n = mikraze_core::hud::refresh_all(&st.net, &st.paths).await;
+                if n > 0 {
+                    let _ = h.emit("profiles-changed", n);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
