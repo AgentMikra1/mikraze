@@ -1421,6 +1421,7 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  $("st-news").onclick = () => { $("dlg-settings").close(); showWhatsNew(null, $("st-version").textContent.replace(/^v/, "") || (window.MIKRAZE_CHANGELOG?.[0]?.version ?? "")); };
   closeDialogsOnOutsideClick();
   listen("game-crashed", (e) => showCrash(e.payload.profile_id, e.payload.diagnosis));
   $("cr-actions").addEventListener("click", (e) => { const b = e.target.closest("[data-cri]"); if (b) crashAction(+b.dataset.cri, b); });
@@ -1972,6 +1973,43 @@ function closeDialogsOnOutsideClick() {
   });
 }
 
+// ---------- what's new ----------
+function cmpVer(a, b) {
+  const pa = String(a).split(/[.+-]/).map((x) => parseInt(x, 10) || 0), pb = String(b).split(/[.+-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+// Shows what changed after `from` up to `to` (both included in the range from < v <= to).
+// With no `from` it shows the last few versions (opened from Settings).
+function showWhatsNew(from, to) {
+  const all = window.MIKRAZE_CHANGELOG || [];
+  const list = from ? all.filter((e) => cmpVer(e.version, from) > 0 && cmpVer(e.version, to) <= 0) : all.filter((e) => cmpVer(e.version, to) <= 0).slice(0, 6);
+  if (!list.length) return false;
+  const count = list.reduce((n, e) => n + e.items.length, 0);
+  $("news-eyebrow").textContent = from ? `Updated from ${from} to ${to} · ${count} new thing${count > 1 ? "s" : ""}` : `Mikraze ${to}`;
+  $("news-title").textContent = from && list.length > 1 ? `${list.length} updates since v${from}` : "What's new";
+  $("news-list").innerHTML = list.map((e, i) => `
+    <div class="news-ver" style="animation-delay:${Math.min(i, 8) * 0.05}s">
+      <div class="news-ver-h"><span class="v ${i ? "old" : ""}">v${esc(e.version)}</span><b>${esc(e.title)}</b></div>
+      ${e.items.map(([ic, t, d]) => `<div class="news-item"><span class="ic">${ic}</span><span><b>${esc(t)}</b><small>${esc(d)}</small></span></div>`).join("")}
+    </div>`).join("");
+  $("dlg-news").showModal();
+  $("news-list").scrollTop = 0;
+  FX.burst?.(window.innerWidth / 2, window.innerHeight / 3, 60);
+  return true;
+}
+async function checkWhatsNew() {
+  let w;
+  try { w = await call("whats_new", {}, { quiet: true }); } catch { return; }
+  // Fresh install, same version, or a downgrade: just remember this version.
+  if (w.previous && cmpVer(w.previous, w.current) < 0) {
+    // Wait for the splash and any crash screen to be out of the way.
+    const go = () => ($("dlg-crash").open || document.getElementById("splash") ? setTimeout(go, 700) : showWhatsNew(w.previous, w.current));
+    setTimeout(go, 900);
+  }
+  call("whats_new_seen", {}, { quiet: true }).catch(() => {});
+}
+
 // ---------- crash helper ----------
 let crashFor = null;
 function showCrash(profileId, d) {
@@ -2083,6 +2121,7 @@ async function saveRam(v) {
   state.prism = b.prism;
   state.playtime = b.playtime || {};
   setTimeout(loadPc, 300);
+  checkWhatsNew();
   setTimeout(checkNewCrashes, 1500);
   if (b.open_file) setTimeout(() => openMkz(b.open_file), 600);
   setInterval(() => { if (state.running.size) updatePlayChips(); }, 15000);

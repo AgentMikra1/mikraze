@@ -37,6 +37,8 @@ struct AppState {
     specs: Mutex<Option<mikraze_core::pcinfo::Specs>>,
     /// Serves replay videos to the in-launcher player (127.0.0.1 only).
     media: Arc<media::Media>,
+    /// The version that ran before this one (None on a fresh install), for "What's new".
+    prev_version: Option<String>,
 }
 
 impl AppState {
@@ -241,6 +243,54 @@ async fn create_profile(
         }
     }
     Ok(ProfileResult { profile, report })
+}
+
+// ---------------- what's new ----------------
+
+const SEEN_FILE: &str = "version-seen.txt";
+
+/// Which Mikraze version ran here before this one. New versions write it down; for older ones
+/// (they didn't), it's worked out from files they left behind. None = a fresh install.
+fn previous_version(root: &std::path::Path) -> Option<String> {
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(v) = read(SEEN_FILE) {
+        return Some(v);
+    }
+    // 0.8.1+ on Windows wrote the version it ran as into this file (before it's updated below).
+    if let Some(v) = read("icon-refreshed-for.txt") {
+        return Some(v);
+    }
+    let settings = std::fs::read_to_string(root.join("settings.json")).unwrap_or_default();
+    let has_profiles = std::fs::read_dir(root.join("instances")).map(|mut d| d.next().is_some()).unwrap_or(false);
+    if settings.is_empty() && !has_profiles {
+        return None; // brand-new install
+    }
+    // Settings keys appear once a version that knows them has saved the settings.
+    let markers = [("video_folders", "0.9.5"), ("adapt_to_pc", "0.9.0"), ("account_source", "0.8.0")];
+    for (key, v) in markers {
+        if settings.contains(&format!("\"{key}\"")) {
+            return Some(v.into());
+        }
+    }
+    // In-app updates exist since 0.6.0; invite codes (and most testers) since 0.7.0.
+    Some("0.7.0".into())
+}
+
+#[derive(Serialize)]
+struct WhatsNew {
+    current: String,
+    previous: Option<String>,
+}
+
+#[tauri::command]
+fn whats_new(state: State<'_, AppState>) -> WhatsNew {
+    WhatsNew { current: env!("CARGO_PKG_VERSION").into(), previous: state.prev_version.clone() }
+}
+
+/// "What's new" was shown for this version.
+#[tauri::command]
+fn whats_new_seen(state: State<'_, AppState>) -> Res<()> {
+    std::fs::write(state.paths.root.join(SEEN_FILE), env!("CARGO_PKG_VERSION")).map_err(err)
 }
 
 // ---------------- this PC ----------------
@@ -1428,6 +1478,7 @@ fn main() {
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
+            let prev_version = previous_version(&root);
             let state = AppState {
                 paths: Paths::new(root),
                 net: Net::new()?,
@@ -1437,6 +1488,7 @@ fn main() {
                 sources: Mutex::new(Vec::new()),
                 specs: Mutex::new(None),
                 media: media::Media::start()?,
+                prev_version,
             };
             mikraze_core::playtime::settle_unwatched(&state.paths);
             app.manage(state);
@@ -1481,6 +1533,8 @@ fn main() {
             open_prism_accounts,
             playtimes,
             pc_info,
+            whats_new,
+            whats_new_seen,
             tune_profiles,
             mod_health,
             fix_mods,

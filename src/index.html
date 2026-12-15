@@ -330,6 +330,7 @@
         <div class="row">
           <p class="hint" style="margin:0">Mikraze <b id="st-version"></b> <span id="st-update-status"></span></p>
           <span class="grow"></span>
+          <button type="button" id="st-news" class="btn small ghost">✨ What's new</button>
           <button type="button" id="st-check-update" class="btn small">Check for updates</button>
         </div>
       </details>
@@ -454,6 +455,17 @@
     </div>
   </dialog>
 
+  <dialog id="dlg-news">
+    <form method="dialog" class="form">
+      <div class="news-head">
+        <span class="news-spark">✨</span>
+        <div><div class="eyebrow" id="news-eyebrow"></div><h2 class="hot-text" id="news-title">What's new</h2></div>
+      </div>
+      <div class="news-list" id="news-list"></div>
+      <div class="row end"><button value="ok" class="btn hot" id="news-ok">Let's go 🔥</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-crash">
     <form method="dialog" class="form">
       <div class="crash-head">
@@ -555,6 +567,7 @@
 
   <div id="toasts" class="toasts"></div>
   <canvas id="burst" class="burst" aria-hidden="true"></canvas>
+  <script src="changelog.js"></script>
   <script src="effects.js"></script>
   <script src="app.js"></script>
 </body>
