@@ -21,6 +21,13 @@ pub struct ModMeta {
     /// (mod id, version requirement) pairs.
     pub breaks: Vec<(String, Vec<String>)>,
     pub conflicts: Vec<(String, Vec<String>)>,
+    /// What it needs: (mod id, version requirement), including "minecraft" and "fabricloader".
+    pub depends: Vec<(String, Vec<String>)>,
+    /// Mods bundled inside the jar (META-INF/jars), as (id, version). Fabric API ships its modules
+    /// this way, so other mods' "depends: fabric-api-base" is satisfied by Fabric API.
+    pub bundled: Vec<(String, String)>,
+    /// Paths of bundled jars inside this jar (from the "jars" field).
+    pub jar_paths: Vec<String>,
 }
 
 /// A mod that's in the profile, with the file it came from.
@@ -80,6 +87,13 @@ pub fn parse_meta(text: &str) -> Option<ModMeta> {
             .unwrap_or_default(),
         breaks: relation_map(v.get("breaks")),
         conflicts: relation_map(v.get("conflicts")),
+        depends: relation_map(v.get("depends")),
+        bundled: vec![],
+        jar_paths: v
+            .get("jars")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|j| j.get("file").and_then(Value::as_str).map(String::from)).collect())
+            .unwrap_or_default(),
         id,
     })
 }
@@ -127,13 +141,36 @@ fn clean_json(s: &str) -> String {
     out
 }
 
-/// Reads fabric.mod.json from a jar.
+/// Reads fabric.mod.json from a jar, plus the ids of the mods bundled inside it.
 pub fn read_jar(path: &Path) -> Option<ModMeta> {
-    let mut z = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let mut f = z.by_name("fabric.mod.json").ok()?;
+    let z = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    read_zip(z, 0)
+}
+
+fn read_zip<R: std::io::Read + std::io::Seek>(mut z: zip::ZipArchive<R>, depth: u32) -> Option<ModMeta> {
     let mut text = String::new();
-    f.by_ref().take(512 * 1024).read_to_string(&mut text).ok()?;
-    parse_meta(text.trim_start_matches('\u{feff}'))
+    {
+        let mut f = z.by_name("fabric.mod.json").ok()?;
+        f.by_ref().take(512 * 1024).read_to_string(&mut text).ok()?;
+    }
+    let mut meta = parse_meta(text.trim_start_matches('\u{feff}'))?;
+    if depth < 2 {
+        for jp in meta.jar_paths.clone() {
+            let mut buf = vec![];
+            let Ok(f) = z.by_name(&jp) else { continue };
+            if f.size() > 64 * 1024 * 1024 || f.take(64 * 1024 * 1024).read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            let Ok(inner) = zip::ZipArchive::new(std::io::Cursor::new(buf)) else { continue };
+            if let Some(m) = read_zip(inner, depth + 1) {
+                for id in std::iter::once(m.id.clone()).chain(m.provides.iter().cloned()) {
+                    meta.bundled.push((id, m.version.clone()));
+                }
+                meta.bundled.extend(m.bundled);
+            }
+        }
+    }
+    Some(meta)
 }
 
 /// Every enabled mod jar in the profile's mods folder (whether Mikraze knows it or not).

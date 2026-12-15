@@ -21,10 +21,17 @@ pub const CLIENT_JVM_FLAGS: &[&str] = &[
     "-XX:G1NewSizePercent=20",
     "-XX:G1ReservePercent=20",
     "-XX:MaxGCPauseMillis=50",
-    "-XX:G1HeapRegionSize=32M",
     "-XX:+DisableExplicitGC",
     "-XX:+ParallelRefProcEnabled",
 ];
+
+/// The JVM flags for a heap of `ram_mb`: G1 region size grows with the heap (small PCs get
+/// smaller regions so less memory is wasted).
+pub fn jvm_flags(ram_mb: u32) -> Vec<String> {
+    let mut v: Vec<String> = CLIENT_JVM_FLAGS.iter().map(|s| s.to_string()).collect();
+    v.push(format!("-XX:G1HeapRegionSize={}M", crate::pcinfo::gc_region_mb(ram_mb)));
+    v
+}
 
 pub enum Output {
     /// Pipe stdout/stderr back so the launcher can show the log.
@@ -149,7 +156,7 @@ fn build_args(
     let args = v.arguments.clone().unwrap_or_default();
 
     let mut out: Vec<String> = vec![format!("-Xms{}M", 512.min(profile.ram_mb)), format!("-Xmx{}M", profile.ram_mb)];
-    out.extend(CLIENT_JVM_FLAGS.iter().map(|s| s.to_string()));
+    out.extend(jvm_flags(profile.ram_mb));
     out.extend(settings.extra_jvm_args.split_whitespace().map(String::from));
     out.extend(expand(&args.jvm, &vars));
     if let Some((arg, path)) = log_config {

@@ -5,7 +5,6 @@
 //! to the Mikraze profile folder, so mods, settings, worlds and replays are the same files.
 //! We only ever read the account *names* from Prism, never its login tokens.
 
-use crate::launch::CLIENT_JVM_FLAGS;
 use crate::paths::Paths;
 use crate::profiles::Profile;
 use crate::settings::Settings;
@@ -151,7 +150,7 @@ pub fn sync_instance(info: &PrismInfo, paths: &Paths, profile: &Profile, java: &
     std::fs::write(dir.join("mmc-pack.json"), serde_json::to_vec_pretty(&pack)?)?;
 
     // Settings: name, RAM, Mikraze's JVM flags and Mikraze's Java.
-    let mut jvm: Vec<String> = CLIENT_JVM_FLAGS.iter().map(|s| s.to_string()).collect();
+    let mut jvm: Vec<String> = crate::launch::jvm_flags(profile.ram_mb);
     jvm.extend(settings.extra_jvm_args.split_whitespace().map(String::from));
     let cfg = format!(
         "[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname=Mikraze · {name}\niconKey=default\n\

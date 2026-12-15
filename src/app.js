@@ -26,6 +26,8 @@ const state = {
   versions: null, // Fabric-supported Minecraft versions (for import)
   prism: null, // Prism Launcher info, when installed
   playtime: {}, // profile id -> seconds played
+  pc: null, // this PC's specs + what suits it (read on every PC Mikraze runs on)
+  health: {}, // profile id -> { key, report }
   runStart: {}, // profile id -> ms when the current session started (live counter)
   skins: {}, // "local:<uuid>" / "prism:<name>" -> { data_url, default_name }
 };
@@ -379,6 +381,7 @@ async function addBoosts() {
 
 function renderContent(p) {
   renderBoostBanner(p);
+  renderHealth(p);
   const mods = p.content.filter((c) => c.kind === "mod").sort((a, b) => b.auto - a.auto || a.title.localeCompare(b.title));
   const packs = p.content.filter((c) => c.kind === "resourcepack");
   $("mods-list").innerHTML = mods.length ? mods.map((c, i) => contentRow(c, i)).join("") : '<p class="hint">No mods yet. Find some in Browse Modrinth.</p>';
@@ -517,8 +520,11 @@ async function loadVersions() {
 function openNewProfile() {
   $("np-name").value = "";
   $("np-renderer").value = "auto";
-  $("np-ram").value = state.settings.default_ram_mb;
-  $("np-ram-val").textContent = mb(state.settings.default_ram_mb);
+  // On this PC: the memory that suits it (unless tuning is off).
+  const npRam = state.pc && state.settings.adapt_to_pc !== false ? state.pc.recommend.ram_mb : state.settings.default_ram_mb;
+  $("np-ram").value = npRam;
+  $("np-ram-val").textContent = mb(npRam);
+  $("np-ram-hint").textContent = state.pc && state.settings.adapt_to_pc !== false ? `Picked for this PC (${state.pc.tier_label}, ${gbText(state.pc.specs.ram_mb)} RAM). Video settings are tuned too.` : "";
   FX.paintRange($("np-ram"));
   $("np-perf").textContent = "Auto-added: " + state.perfMods.map(([slug]) => slug).join(", ") + " + Polydium when using Vulkan. Anything without a build for your version is skipped.";
   $("dlg-new").showModal();
@@ -594,6 +600,9 @@ function openSettings() {
   $("st-ram-val").textContent = mb(s.default_ram_mb);
   FX.paintRange($("st-ram"));
   document.querySelectorAll('input[name="fx"]').forEach((r) => (r.checked = r.value === FX.level()));
+  $("st-adapt").checked = s.adapt_to_pc !== false;
+  renderPcCard();
+  if (!state.pc) loadPc().then(renderPcCard);
   document.querySelectorAll('input[name="lmode"]').forEach((r) => (r.checked = r.value === (s.launch_mode || "auto")));
   $("st-prism").value = s.prism_exe || "";
   renderPrismStatus();
@@ -616,7 +625,10 @@ async function saveSettings() {
     // Keep the account switcher's choice; picking another Prism account here also selects it.
     account_source: $("st-prism-acc").value && $("st-prism-acc").value !== state.settings?.prism_account ? "prism" : state.settings?.account_source || "auto",
   };
-  FX.setLevel(document.querySelector('input[name="fx"]:checked')?.value || "full");
+  settings.adapt_to_pc = $("st-adapt").checked;
+  const fx = document.querySelector('input[name="fx"]:checked')?.value || "full";
+  if (fx !== FX.level()) { try { localStorage.setItem("mikraze-fx-user", "1"); } catch {} }
+  FX.setLevel(fx);
   await call("save_settings", { settings });
   state.settings = settings;
   state.prism = await call("prism_status", { exe: null }, { quiet: true }).catch(() => state.prism);
@@ -1274,6 +1286,25 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  $("health").addEventListener("click", (e) => {
+    const p = profile();
+    if (!p) return;
+    const f = e.target.closest("[data-hfix]"), u = e.target.closest("[data-hupd]"), rc = e.target.closest("[data-hrecheck]");
+    if (f) runFix(p, f.dataset.hfix === "all" ? { all: true } : { issues: [f.dataset.hfix] }, f.dataset.hfix);
+    else if (u) {
+      const r = state.health[p.id]?.report;
+      runFix(p, { updates: u.dataset.hupd === "all" ? r.updates.map((x) => x.file) : [u.dataset.hupd] }, u.dataset.hupd === "all" ? "upd" : u.dataset.hupd);
+    } else if (rc) renderHealth(p, true);
+  });
+  $("st-tune").onclick = async () => {
+    if (!(await ask("Tune all profiles for this PC?", `Every profile gets memory for its mod count on this PC and the recommended video settings (render distance ${state.pc?.recommend.video.render_distance}). Keybinds, FOV and other settings stay.`, "Tune them"))) return;
+    try {
+      const list = await call("tune_profiles", { ids: [] });
+      list.forEach(upsertProfile);
+      renderProfile();
+      toast(`Tuned ${list.length} profile${list.length === 1 ? "" : "s"} for this PC 🔥`, list.map((x) => `${x.name}: ${gbText(x.ram_mb)}`).join(" · "));
+    } catch {}
+  };
   $("share-btn").onclick = openExport;
   $("ex-go").onclick = doExport;
   $("imp-mkz").onclick = () => openMkz(null);
@@ -1669,6 +1700,108 @@ async function doImportMkz() {
   }
 }
 
+// ---------- this PC ----------
+const gbText = (m) => { const g = m / 1024; return `${Number.isInteger(g) ? g : g.toFixed(1)} GB`; };
+async function loadPc() {
+  try { state.pc = await call("pc_info", {}, { quiet: true }); } catch { return; }
+  const pc = state.pc, s = pc.specs, gpu = mainGpu(s);
+  // Effects suit this PC unless you picked them yourself.
+  let userFx = null;
+  try { userFx = localStorage.getItem("mikraze-fx-user"); } catch {}
+  if (state.settings.adapt_to_pc !== false && !userFx) FX.setLevel(pc.recommend.effects === "low" ? "lite" : "full");
+  // Say hello once per PC (and when the hardware changes).
+  const fp = `${s.cpu}|${s.ram_mb >> 10}|${gpu?.name || ""}`;
+  let seen = null;
+  try { seen = localStorage.getItem("mikraze-pc"); localStorage.setItem("mikraze-pc", fp); } catch {}
+  if (seen !== fp && state.settings.adapt_to_pc !== false) {
+    toast(`Tuned for this PC: ${pc.tier_label} 🔥`, `${gbText(s.ram_mb)} RAM · ${gpu ? gpu.name : s.cpu}. New profiles get ${gbText(pc.recommend.ram_mb)} and video settings that fit. See Settings → This PC.`);
+  }
+  if (profile()) renderHealth(profile(), true);
+}
+function mainGpu(s) {
+  return [...(s.gpus || [])].sort((a, b) => (b.discrete - a.discrete) || (b.vram_mb - a.vram_mb))[0];
+}
+function renderPcCard() {
+  const pc = state.pc;
+  if (!pc) return;
+  const s = pc.specs, r = pc.recommend, v = r.video;
+  const gpus = s.gpus.length ? s.gpus.map((g) => `${esc(g.name)}${g.vram_mb ? ` · ${gbText(g.vram_mb)}` : g.discrete ? "" : " (built-in)"}`).join("<br>") : "Unknown";
+  $("pc-card").innerHTML = `
+    <div class="pc-tier"><span class="badge-tier ${s.tier}">${pc.tier_label}</span><small>${esc(s.tier_reason)}</small></div>
+    <span class="k">CPU</span><span class="v" title="${esc(s.cpu)}">${esc(s.cpu)} · ${s.cores} cores / ${s.threads} threads</span>
+    <span class="k">RAM</span><span class="v">${gbText(s.ram_mb)}</span>
+    <span class="k">Graphics</span><span class="v">${gpus}</span>
+    <span class="k">Vulkan</span><span class="v">${pc.vulkan ? "Yes (faster rendering on)" : "No (OpenGL)"}</span>
+    <span class="k">System</span><span class="v">${esc(s.os)}</span>
+    <span class="k">Suits it</span><span class="v wrap">${gbText(r.ram_mb)} per profile (max ${gbText(r.max_ram_mb)}) · render distance ${v.render_distance} · ${v.graphics ? "Fancy" : "Fast"} graphics · ${r.effects === "low" ? "lite" : "full"} effects</span>`;
+  $("pc-tune-hint").textContent = `Sets every profile's memory for its mod count and the video settings above. Keybinds and other settings stay.`;
+}
+
+// ---------- mod check ----------
+function healthKey(p) {
+  return p.id + "|" + p.mc_version + "|" + p.loader_version + "|" + p.ram_mb + "|" + p.content.filter((c) => c.kind === "mod").map((c) => c.file_name + (c.enabled ? "" : "-")).sort().join(",");
+}
+async function renderHealth(p, force = false) {
+  const box = $("health");
+  const key = healthKey(p);
+  const cached = state.health[p.id];
+  if (cached?.report && cached.key === key && !force) return drawHealth(p, cached.report);
+  if (cached?.loading === key && !force) return;
+  state.health[p.id] = { ...cached, loading: key };
+  if (!cached?.report) { box.className = "health"; box.innerHTML = `<div class="hc-head"><span class="hc-icon"><span class="on-spinner"></span></span><span class="hc-text"><b>Checking mods…</b><small>Versions, dependencies and mods that crash together</small></span></div>`; }
+  try {
+    const report = await call("mod_health", { id: p.id }, { quiet: true });
+    state.health[p.id] = { key, report };
+    if (profile()?.id === p.id) drawHealth(p, report);
+  } catch (e) {
+    state.health[p.id] = {};
+    box.innerHTML = "";
+  }
+}
+function drawHealth(p, r, busy = null) {
+  const box = $("health");
+  const errors = r.issues.filter((i) => i.severity === "error"), warns = r.issues.filter((i) => i.severity === "warning");
+  const fixable = r.issues.filter((i) => i.fix.type !== "manual");
+  const running = state.running.has(p.id);
+  box.className = "health " + (errors.length ? "bad" : warns.length ? "warn" : "good");
+  let title, sub, icon;
+  if (errors.length) { title = `${errors.length} problem${errors.length > 1 ? "s" : ""} will stop the game`; icon = "⛔"; }
+  else if (warns.length) { title = `${warns.length} thing${warns.length > 1 ? "s" : ""} to look at`; icon = "⚠️"; }
+  else { title = "All mods work together"; icon = "✓"; }
+  sub = `${r.mods} mods checked` + (r.updates.length ? ` · ${r.updates.length} update${r.updates.length > 1 ? "s" : ""} available` : r.online ? " · all up to date" : "");
+  const dis = busy || running ? "disabled" : "";
+  const actions = [
+    fixable.length ? `<button class="btn hot small" data-hfix="all" ${dis}>${busy === "all" ? "Fixing…" : `⚡ Fix ${fixable.length > 1 ? "all" : "it"}`}</button>` : "",
+    r.updates.length ? `<button class="btn small" data-hupd="all" ${dis}>${busy === "upd" ? "Updating…" : `↑ Update all (${r.updates.length})`}</button>` : "",
+    `<button class="btn small ghost" data-hrecheck title="Check again" ${busy ? "disabled" : ""}>↻</button>`,
+  ].join("");
+  const row = (dot, b, small, btn) => `<div class="hc-row"><span class="hc-dot ${dot}"></span><span class="t"><b>${b}</b><small>${small}</small></span>${btn}</div>`;
+  const issueRows = r.issues.map((i) => row(i.severity, esc(i.title), esc(i.detail),
+    i.fix.type === "manual" ? `<span class="tag">${esc(i.fix_label)}</span>` : `<button class="btn small" data-hfix="${esc(i.id)}" ${dis}>${busy === i.id ? "…" : esc(i.fix_label)}</button>`)).join("");
+  const updRows = r.updates.map((u) => row("update", esc(u.name), `${esc(u.from)} → ${esc(u.to)}`, `<button class="btn small ghost" data-hupd="${esc(u.file)}" ${dis}>${busy === u.file ? "…" : "Update"}</button>`)).join("");
+  box.innerHTML = `<div class="hc-head"><span class="hc-icon">${icon}</span><span class="hc-text"><b>${title}</b><small>${sub}</small></span><span class="hc-actions">${actions}</span></div>` +
+    (issueRows || updRows ? `<div class="hc-list">${issueRows}${updRows ? `<div class="hc-sub">Updates</div>${updRows}` : ""}</div>` : "") +
+    (running ? `<div class="hc-note">Close Minecraft to fix or update mods.</div>` : r.online_error ? `<div class="hc-note">${esc(r.online_error)}</div>` : "");
+}
+async function runFix(p, opts, busy) {
+  const cached = state.health[p.id]?.report;
+  if (cached) drawHealth(p, cached, busy);
+  try {
+    const res = await call("fix_mods", { id: p.id, all: !!opts.all, issues: opts.issues || [], updates: opts.updates || [] }, { quiet: true });
+    upsertProfile(res.profile);
+    state.health[p.id] = { key: healthKey(res.profile), report: res.health };
+    renderProfile();
+    const f = res.fix;
+    const left = res.health.issues.filter((i) => i.severity === "error").length;
+    toast(f.done.length ? `Fixed ${f.done.length} thing${f.done.length > 1 ? "s" : ""} 🔥` : "Nothing changed",
+      [f.done.join(" · "), f.failed.length ? `Couldn't: ${f.failed.map((x) => `${x.name} (${x.reason})`).join(" · ")}` : "", left ? `${left} problem${left > 1 ? "s" : ""} left` : ""].filter(Boolean).join("  —  "),
+      f.failed.length > 0 || left > 0);
+  } catch (e) {
+    if (cached) drawHealth(p, cached);
+    toast("Couldn't fix that", String(e), true);
+  }
+}
+
 // ---------- memory (RAM) ----------
 function gbToMb(v) {
   const n = parseFloat(String(v).replace(",", "."));
@@ -1713,6 +1846,7 @@ async function saveRam(v) {
   state.perfMods = b.perf_mods;
   state.prism = b.prism;
   state.playtime = b.playtime || {};
+  setTimeout(loadPc, 300);
   if (b.open_file) setTimeout(() => openMkz(b.open_file), 600);
   setInterval(() => { if (state.running.size) updatePlayChips(); }, 15000);
   window.addEventListener("focus", refreshPlaytime);

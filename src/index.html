@@ -147,6 +147,7 @@
             </div>
             <button id="bb-btn" class="btn hot big">Add boosts</button>
           </div>
+          <div id="health" class="health"></div>
           <div class="row-between">
             <p class="hint">Mods with <span class="badge perf">🔥 Boost</span> were added by Mikraze for performance.</p>
             <button id="recheck-btn" class="btn small">🔥 Add / update boosts</button>
@@ -265,6 +266,7 @@
       </label>
       <label>Memory <b id="np-ram-val" class="ram-val"></b>
         <input id="np-ram" type="range" min="1024" max="32768" step="512" />
+        <small class="hint" id="np-ram-hint"></small>
       </label>
       <p class="hint" id="np-perf"></p>
       <div class="row end">
@@ -278,6 +280,12 @@
   <dialog id="dlg-settings">
     <form method="dialog" class="form">
       <h2 class="hot-text">Settings</h2>
+      <fieldset id="st-pc">
+        <legend>This PC</legend>
+        <div id="pc-card" class="pc-card"><span class="on-spinner"></span> Reading this PC…</div>
+        <label class="check"><input type="checkbox" id="st-adapt" /> Tune Mikraze for this PC (memory, video settings for new profiles, effects)</label>
+        <div class="row"><p class="hint" style="margin:0" id="pc-tune-hint"></p><span class="grow"></span><button type="button" id="st-tune" class="btn small hot">Tune all profiles now</button></div>
+      </fieldset>
       <label>Azure client ID (for Microsoft login)
         <input id="st-client" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
       </label>

@@ -11,7 +11,7 @@ use std::collections::{HashSet, VecDeque};
 const MODRINTH: &str = "https://api.modrinth.com/v2";
 
 /// Tests can point this at a fake Modrinth.
-fn api() -> String {
+pub(crate) fn api() -> String {
     #[cfg(test)]
     if let Ok(v) = std::env::var("MIKRAZE_TEST_MODRINTH") {
         return v;
@@ -76,12 +76,16 @@ pub struct Dependency {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-struct Project {
-    id: String,
-    slug: String,
-    title: String,
+pub struct Project {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
     #[serde(default)]
-    icon_url: Option<String>,
+    pub icon_url: Option<String>,
+}
+
+pub async fn project_info(net: &Net, id: &str) -> Result<Project> {
+    net.get_json(&format!("{}/project/{}", api(), urlencoding::encode(id))).await
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

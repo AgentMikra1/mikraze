@@ -55,6 +55,8 @@ pub struct Settings {
     pub prism_account: String,
     /// Set by the account switcher; decides Prism vs direct when `launch_mode` is Auto.
     pub account_source: AccountSource,
+    /// Tune new profiles, memory and effects for the PC Mikraze runs on.
+    pub adapt_to_pc: bool,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             prism_exe: String::new(),
             prism_account: String::new(),
             account_source: AccountSource::Auto,
+            adapt_to_pc: true,
         }
     }
 }

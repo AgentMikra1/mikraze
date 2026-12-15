@@ -31,6 +31,19 @@ struct AppState {
     running: Mutex<HashSet<String>>,
     /// Last results of scanning other launchers.
     sources: Mutex<Vec<Source>>,
+    /// This PC's hardware (read once in the background at start).
+    specs: Mutex<Option<mikraze_core::pcinfo::Specs>>,
+}
+
+impl AppState {
+    fn specs(&self) -> mikraze_core::pcinfo::Specs {
+        if let Some(s) = self.specs.lock().unwrap().clone() {
+            return s;
+        }
+        let s = mikraze_core::pcinfo::detect();
+        *self.specs.lock().unwrap() = Some(s.clone());
+        s
+    }
 }
 
 type Res<T> = Result<T, String>;
@@ -213,7 +226,107 @@ async fn create_profile(
     let report = perf::apply(&state.net, &state.paths, &mut profile, renderer.uses_vulkan(state.vulkan), &rep)
         .await
         .map_err(err)?;
+    // Video settings that suit this PC, for a brand-new profile.
+    if Settings::load(&state.paths).adapt_to_pc {
+        let opts = state.paths.game_dir(&profile.id).join("options.txt");
+        if !opts.exists() {
+            let _ = mikraze_core::pcinfo::apply_video(&opts, &mikraze_core::pcinfo::recommend(&state.specs()).video);
+        }
+    }
     Ok(ProfileResult { profile, report })
+}
+
+// ---------------- this PC ----------------
+
+#[derive(Serialize)]
+struct PcInfo {
+    specs: mikraze_core::pcinfo::Specs,
+    recommend: mikraze_core::pcinfo::Recommend,
+    tier_label: &'static str,
+    vulkan: bool,
+}
+
+#[tauri::command]
+async fn pc_info(state: State<'_, AppState>) -> Res<PcInfo> {
+    let specs = state.specs();
+    Ok(PcInfo {
+        recommend: mikraze_core::pcinfo::recommend(&specs),
+        tier_label: specs.tier.label(),
+        vulkan: state.vulkan,
+        specs,
+    })
+}
+
+/// "Tune all profiles for this PC": memory for each profile's mod count + video settings.
+#[tauri::command]
+async fn tune_profiles(state: State<'_, AppState>, ids: Vec<String>) -> Res<Vec<Profile>> {
+    let _guard = state.edit_lock.lock().await;
+    let specs = state.specs();
+    let rec = mikraze_core::pcinfo::recommend(&specs);
+    let mut out = vec![];
+    for mut p in profiles::list(&state.paths) {
+        if !ids.is_empty() && !ids.contains(&p.id) {
+            continue;
+        }
+        let mods = p.content.iter().filter(|c| c.kind == ContentKind::Mod && c.enabled).count();
+        p.ram_mb = mikraze_core::pcinfo::ram_for(&specs, mods);
+        profiles::save(&state.paths, &p).map_err(err)?;
+        mikraze_core::pcinfo::apply_video(&state.paths.game_dir(&p.id).join("options.txt"), &rec.video).map_err(err)?;
+        out.push(p);
+    }
+    Ok(out)
+}
+
+// ---------------- mod check ----------------
+
+async fn full_health(state: &AppState, profile: &Profile) -> mikraze_core::health::Report {
+    let mut r = mikraze_core::health::check(&state.net, &state.paths, profile).await;
+    if Settings::load(&state.paths).adapt_to_pc {
+        if let Some(i) = mikraze_core::health::memory_issue(profile, &state.specs(), r.mods) {
+            r.issues.push(i);
+        }
+    }
+    r
+}
+
+#[tauri::command]
+async fn mod_health(state: State<'_, AppState>, id: String) -> Res<mikraze_core::health::Report> {
+    let profile = profiles::load(&state.paths, &id).map_err(err)?;
+    Ok(full_health(&state, &profile).await)
+}
+
+#[derive(Serialize)]
+struct FixResult {
+    fix: mikraze_core::health::FixReport,
+    health: mikraze_core::health::Report,
+    profile: Profile,
+}
+
+/// Fixes problems: `all` = every problem (memory included); otherwise only the picked `issues`
+/// ("memory" or mod issue ids). `updates`: mod files to update.
+#[tauri::command]
+async fn fix_mods(state: State<'_, AppState>, id: String, all: bool, issues: Vec<String>, updates: Vec<String>) -> Res<FixResult> {
+    activation::require(&state.paths).map_err(err)?;
+    if state.running.lock().unwrap().contains(&id) {
+        return Err("Close Minecraft first: mods can't be changed while the game is running.".into());
+    }
+    let _guard = state.edit_lock.lock().await;
+    let mut profile = profiles::load(&state.paths, &id).map_err(err)?;
+    let mut done = vec![];
+    // Memory is fixed here (it depends on this PC, not on the mods).
+    if all || issues.iter().any(|i| i == "memory") {
+        let before = full_health(&state, &profile).await;
+        if let Some(mikraze_core::health::Issue { fix: mikraze_core::health::Fix::Memory { mb }, .. }) = before.issues.iter().find(|i| i.id == "memory").cloned() {
+            profile.ram_mb = mb;
+            profiles::save(&state.paths, &profile).map_err(err)?;
+            done.push(format!("Memory → {:.1} GB", mb as f64 / 1024.0));
+        }
+    }
+    let mod_issues: Vec<String> = issues.into_iter().filter(|i| i != "memory").collect();
+    let mut fix = mikraze_core::health::fix(&state.net, &state.paths, &mut profile, if all { None } else { Some(&mod_issues) }, &updates).await;
+    fix.done.splice(0..0, done);
+    let health = full_health(&state, &profile).await;
+    Ok(FixResult { fix, health, profile })
 }
 
 #[tauri::command]
@@ -978,9 +1091,16 @@ fn main() {
                 edit_lock: tokio::sync::Mutex::new(()),
                 running: Mutex::new(HashSet::new()),
                 sources: Mutex::new(Vec::new()),
+                specs: Mutex::new(None),
             };
             mikraze_core::playtime::settle_unwatched(&state.paths);
             app.manage(state);
+            // Read this PC's hardware in the background (it differs on every PC Mikraze runs on).
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                let st = h.state::<AppState>();
+                let _ = st.specs();
+            });
             // Set the window/taskbar icon explicitly. With a frameless window Windows sometimes
             // shows a blank page in the taskbar after an in-place update otherwise.
             if let Some(w) = app.get_webview_window("main") {
@@ -1015,6 +1135,10 @@ fn main() {
             select_account,
             open_prism_accounts,
             playtimes,
+            pc_info,
+            tune_profiles,
+            mod_health,
+            fix_mods,
             export_profile,
             pick_mkz,
             preview_mkz,
