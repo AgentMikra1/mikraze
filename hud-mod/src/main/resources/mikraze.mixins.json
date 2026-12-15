@@ -16,6 +16,7 @@
     "MinecraftMixin",
     "MouseHandlerMixin",
     "PlayerModelMixin",
+    "PlayerTabOverlayMixin",
     "ScreenEffectRendererMixin"
   ],
   "injectors": { "defaultRequire": 1 }

@@ -72,7 +72,8 @@ public class MikrazeHud implements ClientModInitializer {
 			for (Module m : Modules.ALL) if (m.enabled) m.tick();
 		});
 
-		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("mikraze", "hud"), (g, delta) -> renderHud(g));
+		// Under the tab list, so holding Tab still shows everyone.
+		HudElementRegistry.attachElementBefore(VanillaHudElements.PLAYER_LIST, Identifier.fromNamespaceAndPath("mikraze", "hud"), (g, delta) -> renderHud(g));
 
 		// Custom crosshair, scoreboard size and hiding the vanilla effect icons.
 		HudElementRegistry.replaceElement(VanillaHudElements.CROSSHAIR, vanilla -> (g, dt) -> {

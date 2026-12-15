@@ -7,6 +7,7 @@ public class CosmeticsModule extends Module {
 	public final BoolSetting showOthers = add(new BoolSetting("others", "Show other players'", true));
 	public final BoolSetting showOwn = add(new BoolSetting("own", "Show your own", true));
 	public final BoolSetting particles = add(new BoolSetting("particles", "Auras and trails", true));
+	public final BoolSetting tabLogo = add(new BoolSetting("tablogo", "Mikraze logo in tab list", true));
 	public final BoolSetting emoteCamera = add(new BoolSetting("emotecam", "Third person while emoting", true));
 
 	public CosmeticsModule() {

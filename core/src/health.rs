@@ -420,7 +420,10 @@ pub fn set_enabled(paths: &Paths, profile: &mut Profile, file: &str, on: bool) -
         e.enabled = on;
     }
     // The Mikraze HUD remembers when you remove it on purpose.
-    if base.starts_with("mikraze-hud") && !on {
+    // (Only when no other copy of it is still on: turning off an old duplicate isn't removing it.)
+    if base.starts_with("mikraze-hud") && !on
+        && !profile.content.iter().any(|c| c.project_id == crate::hud::PROJECT_ID && c.enabled)
+    {
         profile.hud_opt_out = true;
     }
     Ok(())

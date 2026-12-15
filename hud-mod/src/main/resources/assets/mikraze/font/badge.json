@@ -1,0 +1,76 @@
+{
+ "providers": [
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_0.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue200"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_1.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue201"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_2.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue202"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_3.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue203"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_4.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue204"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_5.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue205"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_6.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue206"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "mikraze:font/logo_7.png",
+   "ascent": 7,
+   "height": 8,
+   "chars": [
+    "\ue207"
+   ]
+  }
+ ]
+}

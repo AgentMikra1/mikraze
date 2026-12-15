@@ -1,6 +1,6 @@
 [package]
 name = "mikraze"
-version = "0.9.8"
+version = "0.9.9"
 description = "A lean Minecraft launcher: Fabric, performance mods and Vulkan by default."
 edition = "2021"
 

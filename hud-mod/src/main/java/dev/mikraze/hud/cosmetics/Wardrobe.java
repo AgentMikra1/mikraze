@@ -88,7 +88,11 @@ public final class Wardrobe {
 		return m == null ? null : Catalog.get(s, m.get(s));
 	}
 
-	public static boolean isMikraze(UUID id) {
-		return id != null && (id.equals(self()) || CosmeticsNet.others(id) != null);
+	/** Whether this player plays with Mikraze (by account UUID, or by name on offline-mode servers). */
+	public static boolean isMikraze(UUID id, String name) {
+		if (id != null && (id.equals(self()) || CosmeticsNet.others(id) != null)) return true;
+		var u = Minecraft.getInstance().getUser();
+		if (name != null && u != null && name.equalsIgnoreCase(u.getName())) return true;
+		return CosmeticsNet.byName(name) != null;
 	}
 }

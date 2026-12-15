@@ -7,7 +7,7 @@ use crate::profiles::{self, ContentEntry, ContentKind, Profile};
 use anyhow::Result;
 
 pub const PROJECT_ID: &str = "mikraze:hud";
-pub const VERSION: &str = "0.5.0";
+pub const VERSION: &str = "0.5.1";
 
 /// (Minecraft version, jar bytes)
 const BUILDS: &[(&str, &[u8])] = &[("1.21.11", include_bytes!("../../hud-mod/dist/mikraze-hud-1.21.11.jar"))];
@@ -25,7 +25,12 @@ fn file_name(mc: &str) -> String {
 pub async fn ensure(net: &Net, paths: &Paths, profile: &mut Profile) -> Result<bool> {
     let Some((_, jar)) = BUILDS.iter().find(|(v, _)| *v == profile.mc_version) else { return Ok(false) };
     if profile.hud_opt_out {
-        return Ok(false);
+        // "Removed on purpose" only means: don't add it back. A HUD that is still installed and
+        // turned on (e.g. the flag came from turning off an old duplicate copy) keeps updating.
+        if !profile.content.iter().any(|c| c.project_id == PROJECT_ID && c.enabled) {
+            return Ok(false);
+        }
+        profile.hud_opt_out = false;
     }
     let name = file_name(&profile.mc_version);
     let existing = profile.content.iter().position(|c| c.project_id == PROJECT_ID);
@@ -94,6 +99,20 @@ mod tests {
         profiles::remove_content(&paths, &mut p, PROJECT_ID).unwrap();
         assert!(!ensure(&net, &paths, &mut p).await.unwrap());
         assert!(!jar.exists());
+        // Flagged as removed while an older copy is still installed and on: it still updates.
+        let old_name = "mikraze-hud-0.3.0+mc1.21.11.jar";
+        let old_jar = paths.game_dir(&p.id).join("mods").join(old_name);
+        std::fs::write(&old_jar, b"old").unwrap();
+        p.content.push(ContentEntry {
+            project_id: PROJECT_ID.into(), slug: "mikraze-hud".into(), title: "Mikraze HUD".into(), icon_url: None,
+            version_id: "0.3.0".into(), version_number: "0.3.0".into(), file_name: old_name.into(),
+            kind: ContentKind::Mod, enabled: true, auto: true, dependency: false, incompatible: vec![],
+        });
+        assert!(p.hud_opt_out);
+        assert!(ensure(&net, &paths, &mut p).await.unwrap());
+        assert!(!old_jar.exists(), "old jar replaced");
+        assert_eq!(std::fs::read(&jar).unwrap().len(), BUILDS[0].1.len());
+        assert!(!p.hud_opt_out);
         // Other versions don't get it.
         let mut old = Profile::new("Old", "1.20.1", "0.16.0", crate::profiles::Renderer::Auto, 4096);
         assert!(!ensure(&net, &paths, &mut old).await.unwrap());

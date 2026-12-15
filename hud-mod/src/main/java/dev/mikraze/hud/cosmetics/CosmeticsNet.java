@@ -43,7 +43,7 @@ public final class CosmeticsNet {
 	private static boolean fromLauncher;
 	private static volatile long nextFetch, lastFetchOk;
 	private static volatile String status = "Connecting…";
-	private static volatile boolean saving;
+	private static volatile boolean saving, announced;
 
 	// live room
 	private static volatile WebSocket socket;
@@ -125,6 +125,12 @@ public final class CosmeticsNet {
 				BY_NAME.keySet().retainAll(names.keySet());
 				BY_NAME.putAll(names);
 				lastFetchOk = System.currentTimeMillis();
+				// Not on the list yet: add yourself, so other Mikraze players see the logo by your name.
+				UUID me = Wardrobe.self();
+				if (canShare() && me != null && !fresh.containsKey(me) && !announced) {
+					announced = true;
+					Minecraft.getInstance().execute(CosmeticsNet::save);
+				}
 				if (!saving) status = "Shared: every Mikraze player can see your cosmetics";
 			} catch (Exception ex) {
 				System.err.println("[Mikraze] Bad cosmetics list: " + ex);

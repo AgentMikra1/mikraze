@@ -3,6 +3,15 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.9.9",
+    title: "Spot Mikraze players in tab",
+    items: [
+      ["🔥", "Mikraze logo in the tab list", "Hold Tab on a server: everyone playing with Mikraze has an animated flame M after their name. Turn it off under Visual → Cosmetics."],
+      ["📋", "Tab list on top", "Holding Tab now shows the player list above your HUD (the compass used to cover it)."],
+      ["🔧", "The Mikraze HUD updates again", "Some profiles stayed on an old HUD version after the mod checker turned off a leftover copy, so the new home screen and cosmetics never showed up. Launch your 1.21.11 profile once and they're there."],
+    ],
+  },
+  {
     version: "0.9.8",
     title: "Cosmetics and emotes",
     items: [
