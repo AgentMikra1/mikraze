@@ -31,6 +31,92 @@ pub struct Replay {
     pub mc_version: Option<String>,
 }
 
+/// An exported replay video (Flashback export / ReplayMod render), playable in the launcher.
+#[derive(Debug, Clone, Serialize)]
+pub struct Video {
+    pub path: String,
+    pub name: String,
+    pub file_name: String,
+    pub source: String,
+    pub profile_id: Option<String>,
+    pub size: u64,
+    pub modified: u64,
+    /// Where the in-launcher player streams it from (filled in by the launcher).
+    pub url: String,
+}
+
+/// Video types WebView2 plays.
+pub const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "webm", "mov"];
+
+/// Folders inside a game folder where Flashback and ReplayMod put exported videos.
+const VIDEO_DIRS: &[&str] = &["replay_videos", "flashback/exports", "flashback/export", "flashback/videos", "flashback/renders", "exports", "videos", "renders"];
+
+pub fn is_video(p: &Path) -> bool {
+    p.extension().map(|e| VIDEO_EXTS.contains(&e.to_string_lossy().to_lowercase().as_str())).unwrap_or(false)
+}
+
+/// Video files in `dir` (and up to `depth` folders below it).
+pub fn videos_in(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if e.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+            continue;
+        }
+        if p.is_dir() && depth > 0 {
+            videos_in(&p, depth - 1, out);
+        } else if p.is_file() && is_video(&p) {
+            out.push(p);
+        }
+    }
+}
+
+/// Exported videos inside one game folder.
+pub fn find_videos(game_dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for d in VIDEO_DIRS {
+        videos_in(&game_dir.join(d), 2, &mut out);
+    }
+    out
+}
+
+/// Folders in the user's Videos folder that look like Minecraft/replay exports.
+pub fn videos_folder_dirs() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else { return vec![] };
+    let vids = PathBuf::from(home).join("Videos");
+    std::fs::read_dir(&vids)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            ["flashback", "replay", "minecraft", "mikraze"].iter().any(|k| n.contains(k))
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+pub fn read_video(path: &Path, source: &str, profile_id: Option<String>) -> Video {
+    let meta = std::fs::metadata(path).ok();
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Video {
+        path: path.to_string_lossy().into_owned(),
+        name: stem.replace(['_', '-'], " "),
+        file_name,
+        source: source.to_string(),
+        profile_id,
+        url: String::new(),
+        size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        modified: meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    }
+}
+
 /// All replay files inside one game folder.
 pub fn find_files(game_dir: &Path) -> Vec<(PathBuf, ReplayKind)> {
     let mut out = vec![];
@@ -262,5 +348,26 @@ mod tests {
             assert!(thumbnail(&paths, &p).is_some(), "cached copy works");
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn finds_exported_videos() {
+        let g = std::env::temp_dir().join(format!("mkz-vid-{}", uuid::Uuid::new_v4()));
+        for f in ["replay_videos/2026-12-15 boss fight.mp4", "flashback/exports/clip_1.webm", "flashback/exports/sub/clip_2.mov", "replay_videos/notes.txt", "screenshots/x.mp4"] {
+            let p = g.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        let mut v: Vec<String> = find_videos(&g).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        v.sort();
+        assert_eq!(v, vec!["2026-12-15 boss fight.mp4", "clip_1.webm", "clip_2.mov"]);
+        let vid = read_video(&g.join("flashback/exports/clip_1.webm"), "Main", None);
+        assert_eq!(vid.name, "clip 1");
+        let _ = std::fs::remove_dir_all(g);
     }
 }

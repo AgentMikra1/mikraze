@@ -57,6 +57,8 @@ pub struct Settings {
     pub account_source: AccountSource,
     /// Tune new profiles, memory and effects for the PC Mikraze runs on.
     pub adapt_to_pc: bool,
+    /// Extra folders with exported replay videos.
+    pub video_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -72,6 +74,7 @@ impl Default for Settings {
             prism_account: String::new(),
             account_source: AccountSource::Auto,
             adapt_to_pc: true,
+            video_folders: vec![],
         }
     }
 }

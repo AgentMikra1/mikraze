@@ -1,6 +1,8 @@
 // Hide the console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod media;
+
 use mikraze_core::activation;
 use mikraze_core::auth::{self, AccountInfo, AccountStore, DeviceCode};
 use mikraze_core::launch::{self, Output};
@@ -33,6 +35,8 @@ struct AppState {
     sources: Mutex<Vec<Source>>,
     /// This PC's hardware (read once in the background at start).
     specs: Mutex<Option<mikraze_core::pcinfo::Specs>>,
+    /// Serves replay videos to the in-launcher player (127.0.0.1 only).
+    media: Arc<media::Media>,
 }
 
 impl AppState {
@@ -1035,15 +1039,21 @@ async fn list_replays(state: State<'_, AppState>, include_external: bool) -> Res
     }
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = vec![];
+        // Prism's copy of a Mikraze profile leads to the same folder: count each file once.
+        let mut seen = HashSet::new();
         for p in profiles::list(&paths) {
             for (file, kind) in replays::find_files(&paths.game_dir(&p.id)) {
-                out.push(replays::read(&file, kind, &p.name, Some(p.id.clone())));
+                if seen.insert(std::fs::canonicalize(&file).unwrap_or(file.clone())) {
+                    out.push(replays::read(&file, kind, &p.name, Some(p.id.clone())));
+                }
             }
         }
         let ours = paths.instances();
         for s in external.iter().filter(|s| !s.game_dir.starts_with(&ours)) {
             for (file, kind) in replays::find_files(&s.game_dir) {
-                out.push(replays::read(&file, kind, &format!("{} · {}", s.launcher, s.name), None));
+                if seen.insert(std::fs::canonicalize(&file).unwrap_or(file.clone())) {
+                    out.push(replays::read(&file, kind, &format!("{} · {}", s.launcher, s.name), None));
+                }
             }
         }
         out.sort_by(|a, b| b.modified.cmp(&a.modified));
@@ -1140,6 +1150,114 @@ fn delete_replay(state: State<'_, AppState>, path: String) -> Res<()> {
     let p = replay_path(&path)?;
     if !p.starts_with(state.paths.instances()) {
         return Err("Only replays in Mikraze profiles can be deleted from here.".into());
+    }
+    std::fs::remove_file(p).map_err(err)
+}
+
+// ---------------- replay videos ----------------
+
+/// Exported replay videos from every profile (and other launchers, your Videos folder and folders
+/// you added). Each one is allowed for the in-launcher player.
+#[tauri::command]
+async fn list_videos(app: AppHandle, state: State<'_, AppState>, include_external: bool) -> Res<Vec<replays::Video>> {
+    let paths = state.paths.clone();
+    let mut external: Vec<Source> = vec![];
+    if include_external {
+        if state.sources.lock().unwrap().is_empty() {
+            let found = tauri::async_runtime::spawn_blocking(importer::scan_all).await.map_err(err)?;
+            remember_sources(&state, &found);
+        }
+        external = state.sources.lock().unwrap().clone();
+    }
+    let extra = Settings::load(&state.paths).video_folders;
+    let list = tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<replays::Video> = vec![];
+        let mut seen = HashSet::new();
+        let mut add = |p: std::path::PathBuf, source: &str, id: Option<String>, out: &mut Vec<replays::Video>| {
+            // Prism's copy of a Mikraze profile leads to the same folder: count each file once.
+            if seen.insert(std::fs::canonicalize(&p).unwrap_or(p.clone())) {
+                out.push(replays::read_video(&p, source, id));
+            }
+        };
+        for p in profiles::list(&paths) {
+            for f in replays::find_videos(&paths.game_dir(&p.id)) {
+                add(f, &p.name, Some(p.id.clone()), &mut out);
+            }
+        }
+        let ours = paths.instances();
+        for s in external.iter().filter(|s| !s.game_dir.starts_with(&ours)) {
+            for f in replays::find_videos(&s.game_dir) {
+                add(f, &format!("{} · {}", s.launcher, s.name), None, &mut out);
+            }
+        }
+        for d in replays::videos_folder_dirs() {
+            let mut v = vec![];
+            replays::videos_in(&d, 2, &mut v);
+            let name = format!("Videos · {}", d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            for f in v {
+                add(f, &name, None, &mut out);
+            }
+        }
+        for d in extra {
+            let d = std::path::PathBuf::from(d);
+            let mut v = vec![];
+            replays::videos_in(&d, 2, &mut v);
+            let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            for f in v {
+                add(f, &name, None, &mut out);
+            }
+        }
+        out.sort_by(|a, b| b.modified.cmp(&a.modified));
+        out
+    })
+    .await
+    .map_err(err)?;
+    let mut list = list;
+    for v in list.iter_mut() {
+        v.url = state.media.url_for(std::path::Path::new(&v.path));
+    }
+    let _ = app;
+    Ok(list)
+}
+
+fn video_path(path: &str) -> Res<std::path::PathBuf> {
+    let p = std::path::PathBuf::from(path);
+    if !replays::is_video(&p) || !p.is_file() {
+        return Err("Not a video file.".into());
+    }
+    Ok(p)
+}
+
+#[tauri::command]
+async fn add_video_folder(app: AppHandle, state: State<'_, AppState>) -> Res<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || app.dialog().file().set_title("Folder with your replay videos").blocking_pick_folder())
+        .await
+        .map_err(err)?;
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    let mut s = Settings::load(&state.paths);
+    let d = dir.to_string_lossy().into_owned();
+    if !s.video_folders.contains(&d) {
+        s.video_folders.push(d.clone());
+        s.save(&state.paths).map_err(err)?;
+    }
+    Ok(Some(d))
+}
+
+#[tauri::command]
+fn reveal_video(app: AppHandle, path: String) -> Res<()> {
+    app.opener().reveal_item_in_dir(video_path(&path)?).map_err(err)
+}
+
+#[tauri::command]
+fn open_video_external(app: AppHandle, path: String) -> Res<()> {
+    app.opener().open_path(video_path(&path)?.to_string_lossy(), None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+fn delete_video(state: State<'_, AppState>, path: String) -> Res<()> {
+    let p = video_path(&path)?;
+    if !p.starts_with(state.paths.instances()) {
+        return Err("Only videos in Mikraze profiles can be deleted from here.".into());
     }
     std::fs::remove_file(p).map_err(err)
 }
@@ -1318,6 +1436,7 @@ fn main() {
                 running: Mutex::new(HashSet::new()),
                 sources: Mutex::new(Vec::new()),
                 specs: Mutex::new(None),
+                media: media::Media::start()?,
             };
             mikraze_core::playtime::settle_unwatched(&state.paths);
             app.manage(state);
@@ -1368,6 +1487,11 @@ fn main() {
             new_crashes,
             last_crash,
             crash_fix,
+            list_videos,
+            add_video_folder,
+            reveal_video,
+            open_video_external,
+            delete_video,
             export_profile,
             pick_mkz,
             preview_mkz,

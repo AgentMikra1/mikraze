@@ -227,6 +227,7 @@
           </div>
           <div class="row">
             <label class="toggle-line"><span class="switch"><input type="checkbox" id="rp-external" checked /><span></span></span> Other launchers too</label>
+            <button id="rp-addfolder" class="btn small hidden" title="Add a folder where your exported videos are">＋ Video folder</button>
             <button id="rp-refresh" class="btn small">⟳ Refresh</button>
           </div>
         </div>
@@ -236,6 +237,7 @@
             <button data-kind="all" class="active">All</button>
             <button data-kind="flashback">Flashback</button>
             <button data-kind="replaymod">ReplayMod</button>
+            <button data-kind="videos">▶ Videos</button>
           </div>
           <select id="rp-source" class="rp-source"><option value="">Everywhere</option></select>
           <div class="search">
@@ -435,6 +437,23 @@
   </dialog>
 
   <!-- Import -->
+  <dialog id="dlg-video" class="video-dlg">
+    <div class="vp">
+      <div class="vp-top">
+        <div class="vp-titles"><div class="eyebrow" id="vp-source"></div><b id="vp-name"></b></div>
+        <div class="vp-tools">
+          <button class="btn small ghost" id="vp-speed" title="Playback speed">1×</button>
+          <button class="btn small ghost" id="vp-reveal" title="Show in folder">📂</button>
+          <button class="btn small ghost" id="vp-ext" title="Open in your video player">↗</button>
+          <button class="btn small ghost" id="vp-close" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+      <video id="vp-video" controls playsinline preload="auto"></video>
+      <div class="vp-err hidden" id="vp-err">This video can't play inside Mikraze (unusual format). <button class="btn small" id="vp-err-ext">Open in your video player</button></div>
+      <div class="vp-bottom"><span id="vp-meta"></span><span class="vp-keys">Space play/pause · ← → 5 s · F fullscreen · , . frame</span></div>
+    </div>
+  </dialog>
+
   <dialog id="dlg-crash">
     <form method="dialog" class="form">
       <div class="crash-head">

@@ -925,7 +925,15 @@ function openReplays() {
   loadReplays();
 }
 
+async function loadVideos() {
+  try {
+    state.videos = await call("list_videos", { includeExternal: $("rp-external").checked }, { quiet: true });
+  } catch { state.videos = []; }
+  if (state.rp.kind === "videos") renderReplays();
+}
+
 async function loadReplays() {
+  loadVideos();
   $("rp-count").textContent = "Looking for recordings…";
   $("rp-grid").innerHTML = Array.from({ length: 6 }, (_, i) => `<div class="rcard" style="--i:${i}"><div class="thumb loading"><div class="thumb-ph"><span>🎬</span></div></div><div class="rinfo"><div class="rname">&nbsp;</div><div class="rsub">&nbsp;</div></div></div>`).join("");
   try {
@@ -934,17 +942,92 @@ async function loadReplays() {
     $("rp-grid").innerHTML = `<div class="rp-empty">Couldn't read replays: ${esc(e)}</div>`;
     return;
   }
-  const sources = [...new Set(state.replays.map((r) => r.source))];
-  const sel = $("rp-source");
-  if (!sources.includes(state.rp.source)) state.rp.source = "";
-  sel.innerHTML = `<option value="">Everywhere</option>` + sources.map((x) => `<option ${x === state.rp.source ? "selected" : ""}>${esc(x)}</option>`).join("");
   const n = state.replays.length;
   $("replay-count").textContent = n;
   $("replay-count").classList.toggle("hidden", !n);
   renderReplays();
 }
 
+// The "where" filter lists the places that have something in the current tab.
+function fillSources(items) {
+  const sources = [...new Set(items.map((r) => r.source))];
+  const sel = $("rp-source");
+  if (!sources.includes(state.rp.source)) state.rp.source = "";
+  sel.innerHTML = `<option value="">Everywhere</option>` + sources.map((x) => `<option ${x === state.rp.source ? "selected" : ""}>${esc(x)}</option>`).join("");
+}
+
+function renderVideos() {
+  fillSources(state.videos || []);
+  const q = state.rp.q.trim().toLowerCase();
+  const all = state.videos || [];
+  const list = all.filter((v) => (!state.rp.source || v.source === state.rp.source) && (!q || `${v.name} ${v.file_name} ${v.source}`.toLowerCase().includes(q)));
+  $("rp-count").textContent = `${all.length} video${all.length === 1 ? "" : "s"} · exported from Flashback / ReplayMod`;
+  if (!list.length) {
+    $("rp-grid").innerHTML = `<div class="rp-empty"><span class="big">▶</span>${all.length ? "No videos match that." : "No videos yet. Recordings aren't videos: open one in its editor (click a recording), then <b>Export</b> in Flashback or <b>Render</b> in ReplayMod. The video shows up here.<br><br>Saved them somewhere else? Use <b>＋ Video folder</b>."}</div>`;
+    return;
+  }
+  $("rp-grid").innerHTML = list.map((v, i) => `
+      <div class="rcard vcard" style="--i:${i}" data-video="${esc(v.path)}">
+        <div class="thumb loading">
+          <div class="thumb-ph"><span>▶</span></div>
+          <video muted preload="none" data-src="${esc(v.url)}#t=1"></video>
+          <span class="kind video">Video</span>
+          <span class="dur" data-vdur></span>
+          <span class="play-ico">▶</span>
+          <div class="thumb-actions">
+            <button data-vreveal title="Show in folder">📂</button>
+            ${v.profile_id ? '<button data-vdelete class="del" title="Delete">🗑</button>' : ""}
+          </div>
+        </div>
+        <div class="rinfo">
+          <div class="rname" title="${esc(v.file_name)}">${esc(v.name)}</div>
+          <div class="rsub">${esc(v.source)}</div>
+          <div class="rsub2">${[fmtDate(v.modified), fmtSize(v.size)].filter(Boolean).map(esc).join(" · ")}</div>
+        </div>
+      </div>`).join("");
+  // Preview frames load as cards scroll into view.
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      io.unobserve(e.target);
+      const vid = e.target.querySelector("video");
+      vid.preload = "metadata";
+      vid.src = vid.dataset.src;
+      vid.addEventListener("loadeddata", () => { vid.classList.add("ready"); e.target.querySelector(".thumb").classList.remove("loading"); }, { once: true });
+      vid.addEventListener("loadedmetadata", () => { if (isFinite(vid.duration)) e.target.querySelector("[data-vdur]").textContent = fmtDur(Math.round(vid.duration)); }, { once: true });
+      vid.addEventListener("error", () => e.target.querySelector(".thumb").classList.remove("loading"), { once: true });
+    }
+  }, { root: $("replays-view"), rootMargin: "200px" });
+  document.querySelectorAll("#rp-grid .vcard").forEach((c) => io.observe(c));
+}
+
+let vpVideo = null;
+function openVideo(v) {
+  vpVideo = v;
+  const el = $("vp-video");
+  $("vp-name").textContent = v.name;
+  $("vp-source").textContent = v.source;
+  $("vp-meta").textContent = [fmtDate(v.modified), fmtSize(v.size), v.file_name].filter(Boolean).join(" · ");
+  $("vp-err").classList.add("hidden");
+  el.classList.remove("hidden");
+  el.playbackRate = 1;
+  $("vp-speed").textContent = "1×";
+  el.src = v.url;
+  $("dlg-video").showModal();
+  el.focus();
+  el.play().catch(() => {});
+}
+function closeVideo() {
+  const el = $("vp-video");
+  el.pause();
+  el.removeAttribute("src");
+  el.load();
+  if ($("dlg-video").open) $("dlg-video").close();
+}
+
 function renderReplays() {
+  if (state.rp.kind === "videos") return renderVideos();
+  fillSources(state.replays);
   const q = state.rp.q.trim().toLowerCase();
   const list = state.replays.filter(
     (r) =>
@@ -1235,10 +1318,57 @@ function wire() {
     const b = e.target.closest("[data-kind]");
     if (!b) return;
     state.rp.kind = b.dataset.kind;
+    $("rp-addfolder").classList.toggle("hidden", b.dataset.kind !== "videos");
+    $("rp-q").placeholder = b.dataset.kind === "videos" ? "Search videos…" : "Search replays…";
     document.querySelectorAll("#rp-kind button").forEach((x) => x.classList.toggle("active", x === b));
     FX.moveGlow($("rp-glow"), b);
     renderReplays();
   });
+  // Videos: play inside Mikraze.
+  $("rp-grid").addEventListener("click", async (e) => {
+    const vc = e.target.closest(".vcard[data-video]");
+    if (!vc) return;
+    const v = (state.videos || []).find((x) => x.path === vc.dataset.video);
+    if (!v) return;
+    if (e.target.closest("[data-vreveal]")) return call("reveal_video", { path: v.path }).catch(() => {});
+    if (e.target.closest("[data-vdelete]")) {
+      if (!(await ask(`Delete "${v.name}"?`, "The video file is deleted. This can't be undone.", "Delete"))) return;
+      await call("delete_video", { path: v.path });
+      state.videos = state.videos.filter((x) => x.path !== v.path);
+      renderReplays();
+      toast("Video deleted");
+      return;
+    }
+    openVideo(v);
+  });
+  $("rp-addfolder").onclick = async () => {
+    const d = await call("add_video_folder", {}).catch(() => null);
+    if (d) { toast("Folder added", d); await loadVideos(); renderReplays(); }
+  };
+  $("vp-close").onclick = closeVideo;
+  $("dlg-video").addEventListener("close", closeVideo);
+  $("vp-reveal").onclick = () => vpVideo && call("reveal_video", { path: vpVideo.path }).catch(() => {});
+  const ext = () => vpVideo && (closeVideo(), call("open_video_external", { path: vpVideo.path }).catch(() => {}));
+  $("vp-ext").onclick = ext;
+  $("vp-err-ext").onclick = ext;
+  $("vp-speed").onclick = () => {
+    const el = $("vp-video"), speeds = [1, 1.5, 2, 0.5, 0.25];
+    el.playbackRate = speeds[(speeds.indexOf(el.playbackRate) + 1) % speeds.length];
+    $("vp-speed").textContent = el.playbackRate + "×";
+  };
+  $("vp-video").addEventListener("error", () => { if ($("vp-video").getAttribute("src")) { $("vp-video").classList.add("hidden"); $("vp-err").classList.remove("hidden"); } });
+  $("dlg-video").addEventListener("keydown", (e) => {
+    const el = $("vp-video");
+    if (e.target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")) return;
+    const k = e.key.toLowerCase();
+    if (k === " " || k === "k") { e.preventDefault(); el.paused ? el.play() : el.pause(); }
+    else if (k === "arrowright") { e.preventDefault(); el.currentTime += 5; }
+    else if (k === "arrowleft") { e.preventDefault(); el.currentTime -= 5; }
+    else if (k === "f") { e.preventDefault(); document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); }
+    else if (k === "." && el.paused) el.currentTime += 1 / 30;
+    else if (k === "," && el.paused) el.currentTime -= 1 / 30;
+  });
+
   $("rp-grid").addEventListener("click", async (e) => {
     const card = e.target.closest(".rcard[data-path]");
     if (!card) return;
@@ -1291,6 +1421,7 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  closeDialogsOnOutsideClick();
   listen("game-crashed", (e) => showCrash(e.payload.profile_id, e.payload.diagnosis));
   $("cr-actions").addEventListener("click", (e) => { const b = e.target.closest("[data-cri]"); if (b) crashAction(+b.dataset.cri, b); });
   $("cr-play").onclick = () => { $("dlg-crash").close(); state.current = crashFor; renderProfile(); $("play-btn")?.click(); };
@@ -1815,6 +1946,30 @@ async function runFix(p, opts, busy) {
     if (cached) drawHealth(p, cached);
     toast("Couldn't fix that", String(e), true);
   }
+}
+
+// ---------- click outside a window to close it ----------
+// Works like Esc. Not for the Microsoft sign-in (you'd lose the code), not while a window is busy,
+// and not when a click started inside (e.g. selecting text and letting go outside).
+function closeDialogsOnOutsideClick() {
+  const outside = (d, e) => {
+    const r = d.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  const busy = (d) => !!d.querySelector(".ex-status:not(.hidden):not(.done)") || d.dataset.busy === "1";
+  document.querySelectorAll("dialog").forEach((d) => {
+    if (d.id === "dlg-login") return;
+    let downOutside = false;
+    d.addEventListener("mousedown", (e) => { downOutside = e.target === d && outside(d, e); });
+    d.addEventListener("click", (e) => {
+      const close = downOutside && e.target === d && outside(d, e) && !busy(d);
+      downOutside = false;
+      if (!close) return;
+      const ev = new Event("cancel", { cancelable: true });
+      d.dispatchEvent(ev);
+      if (!ev.defaultPrevented) d.close();
+    });
+  });
 }
 
 // ---------- crash helper ----------

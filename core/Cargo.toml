@@ -1,6 +1,6 @@
 [package]
 name = "mikraze-core"
-version = "0.9.4"
+version = "0.9.5"
 edition = "2021"
 description = "Launcher engine for Mikraze: installs Minecraft + Fabric, manages profiles, talks to Modrinth."
 

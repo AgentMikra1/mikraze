@@ -2234,11 +2234,14 @@ dependencies = [
 
 [[package]]
 name = "mikraze"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
+ "hex",
  "mikraze-core",
+ "rand 0.8.8",
  "serde",
  "serde_json",
+ "sha1",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -2251,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "mikraze-core"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "anyhow",
  "ash",
