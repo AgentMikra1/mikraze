@@ -18,6 +18,7 @@ const state = {
   current: null, // selected profile id
   running: new Set(),
   busy: new Set(),
+  starting: new Set(), // Prism is opening the game
   log: {}, // profile id -> lines
   browse: { kind: "mod", q: "", offset: 0, total: 0 },
   view: "profile", // or "replays"
@@ -334,9 +335,11 @@ function renderProfile() {
 
 function renderPlay(p) {
   const running = state.running.has(p.id);
-  const busy = state.busy.has(p.id);
+  const starting = state.starting.has(p.id) && !running;
+  const busy = state.busy.has(p.id) || starting;
   const btn = $("play-btn");
-  $("play-label").textContent = running ? "IN GAME" : busy ? "LAUNCHING" : "PLAY";
+  $("play-label").textContent = running ? "IN GAME" : starting ? "STARTING" : busy ? "LAUNCHING" : "PLAY";
+  if (starting) $("play-sub").textContent = "Prism is opening Minecraft…";
   if (!busy) {
     $("play-sub").textContent = running ? "Close the game to play again" : playVia() === "prism" ? `Online via Prism${p.join_server ? " → " + p.join_server : ""}` : p.join_server ? `→ ${p.join_server}` : "";
     $("play-fill").style.width = "0";
@@ -1602,7 +1605,9 @@ function wire() {
     }
   });
   listen("game-state", (e) => {
-    const { profile_id, running, exit_code } = e.payload;
+    const { profile_id, running, exit_code, starting } = e.payload;
+    if (starting) state.starting.add(profile_id); else state.starting.delete(profile_id);
+    if (starting) { renderProfile(); return; }
     if (running) { state.running.add(profile_id); state.runStart[profile_id] = Date.now(); delete state.crashes[profile_id]; }
     else {
       state.running.delete(profile_id);

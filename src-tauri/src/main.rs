@@ -77,6 +77,9 @@ struct GameState {
     profile_id: String,
     running: bool,
     exit_code: Option<i32>,
+    /// Prism is opening the game (not in game yet).
+    #[serde(default)]
+    starting: bool,
 }
 
 #[derive(Serialize)]
@@ -600,6 +603,67 @@ struct LaunchInfo {
     account: Option<String>,
 }
 
+/// Prism starts the game itself, so Mikraze follows it by its process: "starting" while Prism
+/// opens it, "in game" while it runs, then back to Play (and the crash helper looks at the session).
+fn watch_prism_game(app: AppHandle, id: String, instance_dir: std::path::PathBuf, started: u64, after: AfterLaunch) {
+    let st = app.state::<AppState>();
+    st.running.lock().unwrap().insert(id.clone());
+    let _ = app.emit("game-state", GameState { profile_id: id.clone(), running: false, exit_code: None, starting: true });
+    tauri::async_runtime::spawn(async move {
+        let find = |d: std::path::PathBuf| async move { tauri::async_runtime::spawn_blocking(move || prism::game_pid(&d)).await.ok().flatten() };
+        // Prism may need to log in or download first: wait up to 4 minutes for the game.
+        let mut pid = None;
+        for _ in 0..120 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if let Some(p) = find(instance_dir.clone()).await {
+                pid = Some(p);
+                break;
+            }
+        }
+        let st = app.state::<AppState>();
+        let Some(pid) = pid else {
+            st.running.lock().unwrap().remove(&id);
+            let _ = app.emit("game-state", GameState { profile_id: id.clone(), running: false, exit_code: None, starting: false });
+            return;
+        };
+        let _ = app.emit("game-state", GameState { profile_id: id.clone(), running: true, exit_code: None, starting: false });
+        if after == AfterLaunch::Hide {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.minimize();
+            }
+        }
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            if !tauri::async_runtime::spawn_blocking(move || prism::alive(pid)).await.unwrap_or(false) {
+                break;
+            }
+        }
+        st.running.lock().unwrap().remove(&id);
+        let mut crashed = None;
+        {
+            let _guard = st.edit_lock.lock().await;
+            if let Ok(mut p) = profiles::load(&st.paths, &id) {
+                crashed = crash_check(&st, &p, started, false);
+                if crashed.is_none() && mikraze_core::now_secs().saturating_sub(started) >= 90 {
+                    p.last_good_mods = enabled_mod_files(&st.paths, &p);
+                    let _ = profiles::save(&st.paths, &p);
+                }
+            }
+        }
+        if after == AfterLaunch::Hide {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+        if let Some(d) = crashed {
+            let _ = app.emit("game-crashed", CrashEvent { profile_id: id.clone(), diagnosis: d });
+        }
+        let _ = app.emit("game-state", GameState { profile_id: id, running: false, exit_code: None, starting: false });
+    });
+}
+
 fn after_launch_without_tracking(app: &AppHandle, mode: &AfterLaunch) {
     match mode {
         AfterLaunch::Close => {
@@ -663,10 +727,15 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
             info.default_account.clone().or_else(|| info.accounts.first().cloned())
         };
         prism::launch(&info, &instance, account.as_deref(), Some(&profile.join_server)).map_err(err)?;
+        let started = mikraze_core::now_secs();
         let mut p = profile.clone();
-        p.last_played = Some(mikraze_core::now_secs());
+        p.last_played = Some(started);
         let _ = profiles::save(&state.paths, &p);
-        after_launch_without_tracking(&app, &settings.after_launch);
+        if settings.after_launch == AfterLaunch::Close {
+            after_launch_without_tracking(&app, &settings.after_launch);
+        } else {
+            watch_prism_game(app.clone(), profile_id.clone(), info.instances_dir.join(&instance), started, settings.after_launch.clone());
+        }
         return Ok(LaunchInfo { via: "prism".into(), account });
     }
 
@@ -687,7 +756,7 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     let mut child = launch::spawn(&state.paths, &profile, &java, &args, output).map_err(err)?;
     let started = mikraze_core::now_secs();
     state.running.lock().unwrap().insert(profile_id.clone());
-    let _ = app.emit("game-state", GameState { profile_id: profile_id.clone(), running: true, exit_code: None });
+    let _ = app.emit("game-state", GameState { profile_id: profile_id.clone(), running: true, exit_code: None, starting: false });
 
     let launched = LaunchInfo { via: "direct".into(), account: Some(account.name.clone()) };
     match settings.after_launch {
@@ -751,7 +820,7 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
             let _ = w.show();
             let _ = w.set_focus();
         }
-        let _ = app2.emit("game-state", GameState { profile_id: id, running: false, exit_code: code });
+        let _ = app2.emit("game-state", GameState { profile_id: id, running: false, exit_code: code, starting: false });
     });
     Ok(launched)
 }

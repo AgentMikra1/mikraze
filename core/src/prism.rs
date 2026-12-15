@@ -310,6 +310,34 @@ pub fn played_seconds(info: &PrismInfo, profile: &Profile) -> u64 {
         .unwrap_or(0)
 }
 
+/// The Java process running this Prism instance's game, if there is one. Prism starts the game
+/// itself, so Mikraze finds it by its command line, which contains the instance folder.
+pub fn game_pid(instance_dir: &Path) -> Option<u32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let norm = |s: &str| s.replace('\\', "/").to_lowercase();
+    let needle = norm(&instance_dir.to_string_lossy());
+    let needle = needle.trim_end_matches('/').to_string();
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    sys.processes().iter().find_map(|(pid, p)| {
+        let name = p.name().to_string_lossy().to_lowercase();
+        if !name.contains("java") {
+            return None;
+        }
+        let cmd = p.cmd().iter().map(|a| norm(&a.to_string_lossy())).collect::<Vec<_>>().join(" ");
+        (cmd.contains(&format!("{needle}/")) || cmd.ends_with(&needle)).then(|| pid.as_u32())
+    })
+}
+
+/// Is this process still running?
+pub fn alive(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    let p = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[p]), true, ProcessRefreshKind::nothing());
+    sys.process(p).is_some()
+}
+
 /// Opens Prism's main window, e.g. so you can add another Microsoft account there.
 pub fn open(info: &PrismInfo) -> Result<()> {
     std::process::Command::new(&info.exe)
