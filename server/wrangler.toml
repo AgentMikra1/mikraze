@@ -1,11 +1,14 @@
-# Only used for local testing (npx wrangler dev). The real server is set up in the Cloudflare dashboard.
+# The Mikraze code server. `npx wrangler dev` runs it locally (with local test storage);
+# `npx wrangler deploy` (or the "Deploy server" GitHub action) updates the real one.
 name = "mikraze-codes"
 main = "worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-14"
 
+# Tester codes, cosmetics. This is the real namespace's ID (not a secret); `wrangler dev`
+# keeps its own local copy and never touches it.
 [[kv_namespaces]]
 binding = "CODES"
-id = "local-test"
+id = "ae0d44d4421c46268fe9b014fe263f78"
 
 # Live emote rooms (one Durable Object per Minecraft server address).
 [[durable_objects.bindings]]
@@ -15,3 +18,6 @@ class_name = "Live"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Live"]
+
+[observability]
+enabled = true
