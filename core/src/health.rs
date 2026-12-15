@@ -167,6 +167,18 @@ pub fn analyze(paths: &Paths, profile: &Profile) -> Report {
 
     for j in &on {
         let m = &j.meta;
+        // 1b. A launcher's own client mod (e.g. Dawn's, copied over in an import).
+        if let Some(l) = m.launcher_only {
+            push(Issue {
+                id: format!("launcher:{}", j.file),
+                severity: Severity::Error,
+                title: format!("{} only works inside {l}", m.name),
+                detail: format!("It's {l}'s own client mod (Mikraze has its own: the Right Shift menu). Outside {l} it crashes the game on startup."),
+                fix: Fix::Disable { file: j.file.clone() },
+                fix_label: format!("Turn off {}", m.name),
+            });
+            continue; // its dependencies are {l}'s own libraries
+        }
         // 2. Made for another Minecraft version.
         if let Some((_, reqs)) = m.depends.iter().find(|(id, _)| id == "minecraft") {
             if !matches(&profile.mc_version, reqs) {
@@ -618,6 +630,8 @@ mod tests {
         jar(&mods, "sodium-0.8.12.jar", r#"{"id":"sodium","name":"Sodium","version":"0.8.12","breaks":{"optifabric":"*"}}"#);
         // Crashes with sodium.
         jar(&mods, "optifabric.jar", r#"{"id":"optifabric","name":"OptiFabric","version":"1.14"}"#);
+        // Dawn's own client mod, copied over from a Dawn profile.
+        jar(&mods, "dawn-fabric.jar", r#"{"id":"dawn","name":"Dawn","version":"2.0","depends":{"dawn-libs":"*"},"entrypoints":{"preLaunch":["net.digitalingot.feather.external.VulkanModMacGuard"]}}"#);
         // Needs a newer loader.
         jar(&mods, "new.jar", r#"{"id":"newmod","name":"New","version":"1","depends":{"fabricloader":">=0.17"}}"#);
 
@@ -630,6 +644,8 @@ mod tests {
         assert!(find("clash:").title.contains("crashes with OptiFabric"));
         assert_eq!(find("clash:").fix, Fix::Disable { file: "optifabric.jar".into() });
         assert_eq!(find("loader").fix, Fix::Loader);
+        assert_eq!(find("launcher:dawn-fabric.jar").fix, Fix::Disable { file: "dawn-fabric.jar".into() });
+        assert!(!r.issues.iter().any(|i| i.id.starts_with("dep:dawn-fabric.jar")), "Dawn's own libraries aren't reported as missing mods");
         assert!(!r.issues.iter().any(|i| i.id.contains("ok.jar")), "bundled module counts as installed: {:#?}", r.issues);
         assert!(r.issues.iter().all(|i| i.severity == Severity::Error));
 

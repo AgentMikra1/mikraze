@@ -649,6 +649,11 @@ pub async fn run(
             let fname = jar.file_name().unwrap_or_default().to_string_lossy().to_string();
             report(reporter, "Matching your mods", i as u64, total);
             let enabled = !fname.ends_with(".disabled");
+            // Dawn's/Lunar's own client mod: it only runs inside that launcher and crashes here.
+            if let Some(l) = crate::compat::read_jar(jar).and_then(|m| m.launcher_only) {
+                rep.skipped.push(Skipped { name: fname, reason: format!("{l}'s own client mod: it only works inside {l}") });
+                continue;
+            }
             match known.get(jar) {
                 Some(k) => {
                     if profile.has_project(&k.project_id) {

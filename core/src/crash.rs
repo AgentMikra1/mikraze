@@ -217,8 +217,24 @@ pub fn analyze(text: &str, ctx: &Context) -> Diagnosis {
         d.explanation = expl;
     };
 
+    // 0. A launcher's own client mod (Dawn/Feather, Lunar, Badlion) copied into this profile.
+    let launcher_mod = ctx.mods.iter().find(|(id, _, _)| matches!(id.as_str(), "dawn" | "feather" | "feather-client" | "featherclient"))
+        .filter(|_| lower.contains("net.digitalingot") || lower.contains("provided by 'dawn'") || lower.contains("provided by 'feather"));
+    let entry_crash = rx!(r"provided by '([a-z0-9_.-]+)'").captures(text).map(|c| c[1].to_string()).filter(|id| !is_platform(id));
+    if lower.contains("net.digitalingot") || launcher_mod.is_some() {
+        let c = launcher_mod.map(|(id, n, f)| Culprit { name: n.clone(), id: id.clone(), file: Some(f.clone()) })
+            .or_else(|| entry_crash.as_deref().map(|id| ctx.culprit(id)))
+            .unwrap_or(Culprit { name: "Dawn".into(), id: "dawn".into(), file: None });
+        set(&mut d, "launcher_mod", format!("{} only works inside the Dawn launcher", c.name),
+            "This is Dawn's own client mod (Dawn used to be called Feather). It came along when the profile was copied from Dawn, but it needs files only Dawn has, so it crashes on startup everywhere else. Turn it off: Mikraze has its own HUD (Right Shift).".into());
+        d.culprits = vec![c.clone()];
+        match disable(&d.culprits, true) {
+            Some(a) => d.actions.push(a),
+            None => d.actions.push(act("Find it in the mod check", true, Action::ModCheck)),
+        }
+    }
     // 1. Memory.
-    if lower.contains("could not reserve enough space") || lower.contains("insufficient memory for the java runtime") || lower.contains("native memory allocation") {
+    else if lower.contains("could not reserve enough space") || lower.contains("insufficient memory for the java runtime") || lower.contains("native memory allocation") {
         set(&mut d, "memory", "Your PC ran out of memory".into(),
             format!("Minecraft asked for {} but Windows couldn't give it that much (other programs use the rest). Give it less, or close Chrome, Discord and other big programs.", gb(ctx.ram_mb)));
         d.actions.push(act(format!("Set memory to {}", gb(ctx.good_ram_mb)), true, Action::SetMemory { mb: ctx.good_ram_mb }));
@@ -348,6 +364,21 @@ pub fn analyze(text: &str, ctx: &Context) -> Diagnosis {
         d.actions.push(act("Fix with the mod check", true, Action::ModCheck));
     }
 
+    // A mod failed while starting up ("... provided by 'modid'"): that mod is the one.
+    if d.title.is_empty() {
+        if let Some(id) = &entry_crash {
+            let c = ctx.culprit(id);
+            if c.file.is_some() {
+                set(&mut d, "mod", format!("{} crashed while the game was starting", c.name),
+                    format!("{} failed during startup, so Minecraft couldn't load. Usually it's the wrong version for this Minecraft, or it's missing something it needs. Update it with the mod check, or turn it off.", c.name));
+                d.culprits = vec![c];
+                if let Some(a) = disable(&d.culprits, true) {
+                    d.actions.push(a);
+                }
+                d.actions.push(act("Update with the mod check", false, Action::ModCheck));
+            }
+        }
+    }
     // Nothing specific: blame the mods in the stack trace, else what's new since it last worked.
     if d.title.is_empty() {
         let suspects: Vec<Culprit> = trace_mods(text).into_iter().take(2).map(|(id, _)| ctx.culprit(&id)).filter(|c| c.file.is_some()).collect();
@@ -647,6 +678,22 @@ mod tests {
         assert_eq!(first(&d), &Action::DisableMods { files: vec!["cool.jar".into()] });
         c.new_mods.clear();
         assert_eq!(analyze("java.lang.IllegalStateException: odd", &c).kind, "unknown");
+    }
+
+    #[test]
+    fn dawn_client_mod_and_startup_crashes() {
+        let mut c = ctx();
+        c.mods.push(("dawn".into(), "Dawn".into(), "dawn-fabric-1.21.11.jar".into()));
+        let r = "java.lang.RuntimeException: Could not execute entrypoint stage 'preLaunch' due to errors, provided by 'dawn' at 'net.digitalingot.feather.external.VulkanModMacGuard'!\nCaused by: java.lang.NoClassDefFoundError: feather/lib/sentry/exception/ExceptionMechanismException\n\tat org.prismlauncher.EntryPoint.main(EntryPoint.java:70)";
+        let d = analyze(r, &c);
+        assert_eq!(d.kind, "launcher_mod");
+        assert_eq!(first(&d), &Action::DisableMods { files: vec!["dawn-fabric-1.21.11.jar".into()] });
+        assert!(d.explanation.contains("Dawn"));
+
+        let r = "java.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'waystones' at 'net.blay09.Waystones'!\nCaused by: java.lang.NullPointerException";
+        let d = analyze(r, &ctx());
+        assert_eq!(d.kind, "mod");
+        assert_eq!(d.culprits[0].name, "Waystones");
     }
 
     #[test]

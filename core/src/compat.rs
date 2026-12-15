@@ -28,6 +28,24 @@ pub struct ModMeta {
     pub bundled: Vec<(String, String)>,
     /// Paths of bundled jars inside this jar (from the "jars" field).
     pub jar_paths: Vec<String>,
+    /// A launcher's own client mod (Dawn/Feather, Lunar, Badlion): it only runs inside that
+    /// launcher, which supplies its libraries, and crashes everywhere else.
+    pub launcher_only: Option<&'static str>,
+}
+
+/// Which launcher a mod belongs to, if it's one of those launcher-only client mods.
+fn launcher_only(id: &str, text: &str) -> Option<&'static str> {
+    let t = text.to_lowercase();
+    if matches!(id, "dawn" | "feather" | "feather-client" | "featherclient" | "feather_client") || t.contains("net.digitalingot") {
+        return Some("Dawn (Feather)");
+    }
+    if id.starts_with("lunar") || t.contains("com.moonsworth") {
+        return Some("Lunar Client");
+    }
+    if id.starts_with("badlion") || t.contains("net.badlion") {
+        return Some("Badlion Client");
+    }
+    None
 }
 
 /// A mod that's in the profile, with the file it came from.
@@ -89,6 +107,7 @@ pub fn parse_meta(text: &str) -> Option<ModMeta> {
         conflicts: relation_map(v.get("conflicts")),
         depends: relation_map(v.get("depends")),
         bundled: vec![],
+        launcher_only: launcher_only(&id, text),
         jar_paths: v
             .get("jars")
             .and_then(Value::as_array)
