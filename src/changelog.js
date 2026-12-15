@@ -3,6 +3,17 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.9.8",
+    title: "Cosmetics and emotes",
+    items: [
+      ["🧥", "16 capes", "Including 4 animated ones: Living Flame, Lava Flow, Galaxy and Rainbow. Pick yours in game under Cosmetics."],
+      ["👑", "Hats, wings and pets", "12 hats (Flame Crown, Halo, Crown, Top Hat…), 5 pairs of wings that flap faster when you fly, and 5 pets that float beside you."],
+      ["✨", "Auras, trails and badges", "Particles around you or behind you while you run, plus a symbol before your name like ◆ or ★."],
+      ["💃", "16 emotes", "Hold B in game for the emote wheel: Wave, Disco, Floss, Dab, Sit, Spin and more. The camera turns around so you can watch yourself."],
+      ["👀", "Only Mikraze players see them", "Other players using Mikraze see your outfit and emotes. Everyone else sees normal Minecraft. Find it all under Right Shift → Cosmetics or on the home screen."],
+    ],
+  },
+  {
     version: "0.9.7",
     title: "A Mikraze home screen in game",
     items: [

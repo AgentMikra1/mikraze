@@ -23,6 +23,8 @@ public class MikrazeHud implements ClientModInitializer {
 	public static final KeyMapping MENU_KEY = new KeyMapping("key.mikraze.menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, CATEGORY);
 	public static final KeyMapping ZOOM_KEY = new KeyMapping("key.mikraze.zoom", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, CATEGORY);
 	public static final KeyMapping FREELOOK_KEY = new KeyMapping("key.mikraze.freelook", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, CATEGORY);
+	public static final KeyMapping EMOTE_KEY = new KeyMapping("key.mikraze.emotes", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, CATEGORY);
+	public static final KeyMapping COSMETICS_KEY = new KeyMapping("key.mikraze.cosmetics", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CATEGORY);
 
 	private static boolean menuWasDown;
 
@@ -36,6 +38,16 @@ public class MikrazeHud implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(MENU_KEY);
 		KeyBindingHelper.registerKeyBinding(ZOOM_KEY);
 		KeyBindingHelper.registerKeyBinding(FREELOOK_KEY);
+		KeyBindingHelper.registerKeyBinding(EMOTE_KEY);
+		KeyBindingHelper.registerKeyBinding(COSMETICS_KEY);
+		dev.mikraze.hud.cosmetics.Wardrobe.load();
+		dev.mikraze.hud.cosmetics.CosmeticsNet.register();
+		dev.mikraze.hud.cosmetics.Emotes.register();
+		dev.mikraze.hud.cosmetics.Effects.register();
+		net.fabricmc.fabric.api.client.rendering.v1.LivingEntityFeatureRendererRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
+			if (renderer instanceof net.minecraft.client.renderer.entity.player.AvatarRenderer<?> avatar)
+				helper.register(new dev.mikraze.hud.cosmetics.CosmeticLayer(avatar));
+		});
 
 		ClientTickEvents.START_CLIENT_TICK.register(mc -> {
 			for (Module m : Modules.ALL) if (m.enabled) m.preTick();
@@ -50,6 +62,12 @@ public class MikrazeHud implements ClientModInitializer {
 			if (down && !menuWasDown && !opened && mc.screen == null && mc.player != null) mc.setScreen(new MikrazeScreen());
 			menuWasDown = down;
 
+			while (EMOTE_KEY.consumeClick()) {
+				if (mc.screen == null && mc.player != null) mc.setScreen(new dev.mikraze.hud.gui.EmoteWheelScreen());
+			}
+			while (COSMETICS_KEY.consumeClick()) {
+				if (mc.screen == null) mc.setScreen(new dev.mikraze.hud.gui.WardrobeScreen(null));
+			}
 			CombatTracker.tick();
 			for (Module m : Modules.ALL) if (m.enabled) m.tick();
 		});

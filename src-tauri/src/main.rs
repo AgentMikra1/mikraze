@@ -752,6 +752,8 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         // Every Fabric profile has Fabric API (unless you removed it on purpose).
         let _ = perf::ensure_fabric_api(&state.net, &state.paths, &mut profile).await;
     }
+    // Cosmetics login for the HUD mod (capes, emotes... seen by other Mikraze players).
+    mikraze_core::cosmetics::prepare(&state.paths, &state.net, &profile.id).await;
     let mut store = AccountStore::load(&state.paths);
 
     // Decide how to start: our own Microsoft login, Prism, or direct/offline.

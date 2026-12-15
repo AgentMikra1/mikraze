@@ -6,3 +6,12 @@ compatibility_date = "2026-12-01"
 [[kv_namespaces]]
 binding = "CODES"
 id = "local-test"
+
+# Live emote rooms (one Durable Object per Minecraft server address).
+[[durable_objects.bindings]]
+name = "LIVE"
+class_name = "Live"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Live"]

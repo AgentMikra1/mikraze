@@ -12,8 +12,10 @@
     "ItemInHandRendererMixin",
     "LevelMixin",
     "LightTextureMixin",
+    "AvatarRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
+    "PlayerModelMixin",
     "ScreenEffectRendererMixin"
   ],
   "injectors": { "defaultRequire": 1 }

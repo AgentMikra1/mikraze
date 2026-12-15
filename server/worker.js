@@ -149,16 +149,164 @@ async function admin(request, env, path) {
   return json({ ok: false, message: "Unknown admin action." }, 404);
 }
 
+
+// ---------------------------------------------------------------- cosmetics
+// Mikraze players pick cosmetics in game. Only other Mikraze players see them: their clients
+// download the list below and draw them. The launcher trades its code (or the owner's
+// signature) for a cosmetics token and hands it to the game.
+
+const TOKEN_TTL = 60 * 24 * 3600; // seconds
+const MAX_ACCOUNTS = 6; // Minecraft accounts one code can dress
+const UUID_RE = /^[0-9a-f]{32}$/;
+const ITEM_RE = /^[a-z0-9_]{1,24}$/;
+const SLOTS = ["cape", "hat", "wings", "pet", "aura", "trail", "badge"];
+
+const cleanUuid = (u) => String(u || "").toLowerCase().replace(/-/g, "");
+
+async function newToken(env, who) {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const token = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  await env.CODES.put(`tok:${token}`, JSON.stringify({ who, created: Date.now() }), { expirationTtl: TOKEN_TTL });
+  return token;
+}
+
+/** The code (or "owner") behind a token, or null when the token or its code is no longer valid. */
+async function tokenOwner(env, token) {
+  if (!/^[0-9a-f]{48}$/.test(String(token || ""))) return null;
+  const t = await env.CODES.get(`tok:${token}`, "json");
+  if (!t) return null;
+  if (t.who === "owner") return "owner";
+  const rec = await load(env, t.who);
+  if (!rec || rec.revoked || !rec.device) return null;
+  return t.who;
+}
+
+async function cosToken(request, env, raw) {
+  let body = {};
+  try { body = raw ? JSON.parse(raw) : {}; } catch {}
+  if (request.headers.get("x-mikraze-sig")) {
+    if (!(await isOwner(request, env, "/cos/token", raw))) return json({ ok: false, message: "Not allowed." }, 401);
+    return json({ ok: true, token: await newToken(env, "owner") });
+  }
+  const code = normalize(body.code);
+  if (!code || !validDevice(body.device)) return json({ ok: false, message: "Bad request." }, 400);
+  const rec = await load(env, code);
+  if (!rec || rec.revoked || rec.device !== body.device) return json({ ok: false, message: "This code can't be used here." }, 403);
+  return json({ ok: true, token: await newToken(env, code) });
+}
+
+async function loadIndex(env) {
+  return (await env.CODES.get("cos:index", "json")) || {};
+}
+
+function cleanCosmetics(c) {
+  const out = {};
+  for (const slot of SLOTS) {
+    const v = c && c[slot];
+    if (typeof v === "string" && ITEM_RE.test(v)) out[slot] = v;
+  }
+  return out;
+}
+
+async function cosSave(env, body) {
+  const who = await tokenOwner(env, body.token);
+  if (!who) return json({ ok: false, reason: "token", message: "Sign in again from the launcher." }, 401);
+  const uuid = cleanUuid(body.uuid);
+  if (!UUID_RE.test(uuid)) return json({ ok: false, message: "Bad account." }, 400);
+  const index = await loadIndex(env);
+  const cur = index[uuid];
+  if (cur && cur.w !== who) return json({ ok: false, message: "This account's cosmetics belong to another Mikraze user." }, 403);
+  if (!cur && Object.values(index).filter((e) => e.w === who).length >= MAX_ACCOUNTS)
+    return json({ ok: false, message: `One Mikraze code can dress up to ${MAX_ACCOUNTS} accounts.` }, 403);
+  index[uuid] = {
+    n: String(body.name || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 16),
+    c: cleanCosmetics(body.cosmetics),
+    w: who,
+    t: Date.now(),
+  };
+  await env.CODES.put("cos:index", JSON.stringify(index));
+  return json({ ok: true });
+}
+
+async function cosAll(env) {
+  const index = await env.CODES.get("cos:index", { type: "json", cacheTtl: 60 }) || {};
+  const users = {};
+  for (const [uuid, e] of Object.entries(index)) users[uuid] = { n: e.n, c: e.c };
+  return new Response(JSON.stringify({ ok: true, users }), {
+    headers: { "content-type": "application/json", "cache-control": "public, max-age=30" },
+  });
+}
+
+/** Live room: everyone on the same Minecraft server shares one, so emotes show up right away. */
+async function live(request, env, url) {
+  if (request.headers.get("upgrade") !== "websocket") return json({ ok: false, message: "WebSocket only." }, 426);
+  if (!env.LIVE) return json({ ok: false, message: "Live emotes aren't set up on this server." }, 501);
+  const room = url.searchParams.get("room") || "";
+  const uuid = cleanUuid(url.searchParams.get("uuid"));
+  if (!/^[0-9a-f]{16,64}$/.test(room) || !UUID_RE.test(uuid)) return json({ ok: false, message: "Bad request." }, 400);
+  const who = await tokenOwner(env, url.searchParams.get("token"));
+  if (!who) return json({ ok: false, message: "Not allowed." }, 401);
+  const entry = (await env.CODES.get("cos:index", { type: "json", cacheTtl: 60 }) || {})[uuid];
+  if (entry && entry.w !== who) return json({ ok: false, message: "Not your account." }, 403);
+  const stub = env.LIVE.get(env.LIVE.idFromName(room));
+  const fwd = new Request(`https://live/room?uuid=${uuid}`, request);
+  return stub.fetch(fwd);
+}
+
+const EMOTE_RE = /^[a-z0-9_]{1,24}$/;
+
+/** One per Minecraft server address. Relays emotes between the Mikraze players in it. */
+export class Live {
+  constructor(state) {
+    this.state = state;
+  }
+  async fetch(request) {
+    const uuid = new URL(request.url).searchParams.get("uuid");
+    const pair = new WebSocketPair();
+    this.state.acceptWebSocket(pair[1]);
+    pair[1].serializeAttachment({ uuid, last: 0 });
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+  async webSocketMessage(ws, message) {
+    const me = ws.deserializeAttachment() || {};
+    let m;
+    try { m = JSON.parse(String(message)); } catch { return; }
+    const now = Date.now();
+    if (now - (me.last || 0) < 250) return; // a few messages a second at most
+    me.last = now;
+    ws.serializeAttachment(me);
+    let out;
+    if (m.t === "emote" && EMOTE_RE.test(String(m.id || ""))) out = { t: "emote", u: me.uuid, id: m.id };
+    else if (m.t === "stop") out = { t: "stop", u: me.uuid };
+    else if (m.t === "cos") out = { t: "cos", u: me.uuid };
+    else return;
+    const text = JSON.stringify(out);
+    for (const other of this.state.getWebSockets()) {
+      if (other !== ws) {
+        try { other.send(text); } catch {}
+      }
+    }
+  }
+  async webSocketClose(ws, code) {
+    try { ws.close(code, "bye"); } catch {}
+  }
+}
+
 export default {
   async fetch(request, env) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     try {
       if (request.method === "GET" && pathname === "/") return json({ ok: true, service: "mikraze-codes" });
+      if (pathname === "/live") return live(request, env, url);
+      if (request.method === "GET" && pathname === "/cos/all") return cosAll(env);
+      if (request.method === "POST" && pathname === "/cos/token") return cosToken(request, env, await request.text());
       if (request.method !== "POST") return json({ ok: false, message: "Use POST." }, 405);
       if (pathname.startsWith("/admin/")) return admin(request, env, pathname);
       const body = await request.json().catch(() => ({}));
       if (pathname === "/activate") return verify(env, body, true);
       if (pathname === "/check") return verify(env, body, false);
+      if (pathname === "/cos/save") return cosSave(env, body);
       return json({ ok: false, message: "Not found." }, 404);
     } catch (e) {
       return json({ ok: false, message: "Server error." }, 500);

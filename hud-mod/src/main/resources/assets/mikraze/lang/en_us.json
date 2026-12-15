@@ -2,5 +2,7 @@
   "key.mikraze.menu": "Open Mikraze menu",
   "key.mikraze.zoom": "Zoom",
   "key.mikraze.freelook": "Freelook (look around)",
-  "key.category.mikraze.main": "Mikraze"
+  "key.category.mikraze.main": "Mikraze",
+  "key.mikraze.emotes": "Emote wheel (hold)",
+  "key.mikraze.cosmetics": "Open cosmetics"
 }

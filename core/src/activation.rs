@@ -188,7 +188,7 @@ struct Reply {
 }
 
 /// What the server said, or `Err` when it couldn't be reached.
-async fn post(net: &Net, base: &str, path: &str, body: &Value, owner: Option<&SigningKey>) -> Result<(u16, Value)> {
+pub(crate) async fn post(net: &Net, base: &str, path: &str, body: &Value, owner: Option<&SigningKey>) -> Result<(u16, Value)> {
     let raw = serde_json::to_string(body)?;
     let mut req = net
         .client
@@ -219,7 +219,7 @@ pub fn owner_key_file() -> Option<PathBuf> {
 }
 
 /// The owner's signing key, if this PC has it and it matches this build.
-fn owner_key() -> Option<SigningKey> {
+pub(crate) fn owner_key() -> Option<SigningKey> {
     let txt = std::fs::read_to_string(owner_key_file()?).ok()?;
     let seed: [u8; 32] = hex::decode(txt.trim()).ok()?.try_into().ok()?;
     let key = SigningKey::from_bytes(&seed);
@@ -253,6 +253,11 @@ async fn admin_at(net: &Net, base: &str, key: &SigningKey, action: &str, body: V
 
 fn saved_file(paths: &Paths) -> PathBuf {
     paths.root.join("activation.json")
+}
+
+/// This PC's activated code, if any (testers).
+pub(crate) fn saved_code(paths: &Paths) -> Option<String> {
+    load_saved(paths).map(|s| s.code).filter(|c| !c.is_empty())
 }
 
 fn load_saved(paths: &Paths) -> Option<Saved> {

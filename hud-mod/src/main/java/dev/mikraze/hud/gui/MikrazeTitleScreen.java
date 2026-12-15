@@ -347,20 +347,26 @@ public class MikrazeTitleScreen extends Screen {
 			y += ((q.length + 1) / 2) * 18 + 6;
 		}
 
-		// Open the full Mikraze menu
-		int bh = 20;
+		// Open the full Mikraze menu / the wardrobe
+		int bh = 20, gap = 4;
 		int byy = Math.min(y, height - 44);
-		boolean hov = in(mx, my, px, byy, pw, bh);
-		float hv = anim("panel:menu", hov);
-		if (hv > 0.02f) Theme.glow(g, px, byy, pw, bh, Theme.EMBER, hv * a);
-		for (int k = 0; k < pw; k++)
-			g.fill(px + k, byy + (k == 0 || k == pw - 1 ? 1 : 0), px + k + 1, byy + bh - (k == 0 || k == pw - 1 ? 1 : 0),
-				Theme.alpha(Theme.flowing(k / (float) pw * 0.5f, 0.25f), a * (0.85f + 0.15f * hv)));
-		String lbl = "Open Mikraze menu";
-		g.drawString(f, lbl, px + (pw - f.width(lbl)) / 2, byy + 6, Theme.alpha(0xFF1A0606, a), false);
+		int half = (pw - gap) / 2;
+		fireButton(g, px, byy, half, bh, "Mikraze menu", "panel:menu", mx, my, a, () -> minecraft.setScreen(new MikrazeScreen()),
+			"All " + Modules.ALL.size() + " modules. In game: " + MikrazeHud.MENU_KEY.getTranslatedKeyMessage().getString());
+		fireButton(g, px + half + gap, byy, pw - half - gap, bh, "Cosmetics", "panel:cos", mx, my, a, () -> minecraft.setScreen(new WardrobeScreen(this)),
+			"Capes, hats, wings, pets and emotes only Mikraze players see");
+	}
+
+	private void fireButton(GuiGraphics g, int x, int y, int w, int h, String lbl, String key, int mx, int my, float a, Runnable action, String tip) {
+		boolean hov = in(mx, my, x, y, w, h);
+		float hv = anim(key, hov);
+		if (hv > 0.02f) Theme.glow(g, x, y, w, h, Theme.EMBER, hv * a);
+		for (int k = 0; k < w; k++)
+			g.fill(x + k, y + (k == 0 || k == w - 1 ? 1 : 0), x + k + 1, y + h - (k == 0 || k == w - 1 ? 1 : 0),
+				Theme.alpha(Theme.flowing(k / (float) w * 0.5f, 0.25f), a * (0.85f + 0.15f * hv)));
+		g.drawString(font, lbl, x + (w - font.width(lbl)) / 2, y + 6, Theme.alpha(0xFF1A0606, a), false);
 		if (hov) g.requestCursor(CursorTypes.POINTING_HAND);
-		hits.add(new Hit(px, byy, pw, bh, () -> minecraft.setScreen(new MikrazeScreen()),
-			"All " + Modules.ALL.size() + " modules. In game: " + MikrazeHud.MENU_KEY.getTranslatedKeyMessage().getString()));
+		hits.add(new Hit(x, y, w, h, action, tip));
 	}
 
 	private void header(GuiGraphics g, String s, int x, int y, float a) {

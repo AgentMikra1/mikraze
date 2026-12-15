@@ -158,8 +158,16 @@ public class MikrazeScreen extends Screen {
 			g.fill(px + 12 + i, fy + (i == 0 || i == ew - 1 ? 1 : 0), px + 13 + i, fy + 18 - (i == 0 || i == ew - 1 ? 1 : 0), Theme.flowing(i / (float) ew * 0.5f, 0.25f));
 		g.drawString(f, edit, px + 22, fy + 5, canEdit ? 0xFF1A0606 : Theme.MUTED, false);
 		if (canEdit) hits.add(new Hit(px + 12, fy, ew, 18, 0, () -> minecraft.setScreen(new HudEditorScreen(this))));
+		// Cosmetics
+		String cos = "Cosmetics";
+		int cosW = f.width(cos) + 20, cosX = px + 12 + ew + 6;
+		boolean cosHov = in(lmx, lmy, cosX, fy, cosW, 18);
+		Theme.rect(g, cosX, fy, cosW, 18, cosHov ? 0x60FF5A1F : 0x30FF5A1F, 4);
+		Theme.fireOutline(g, cosX, fy, cosW, 18, shift, cosHov ? 1f : 0.5f);
+		g.drawString(f, cos, cosX + 10, fy + 5, Theme.TEXT, false);
+		hits.add(new Hit(cosX, fy, cosW, 18, 0, () -> minecraft.setScreen(new WardrobeScreen(this))));
 		// Search box
-		int sx = px + 12 + ew + 8, sw = Math.min(150, pw - ew - 90);
+		int sx = cosX + cosW + 8, sw = Math.min(150, pw - ew - cosW - 96);
 		Theme.rect(g, sx, fy, sw, 18, query.isEmpty() ? 0x40000000 : 0x80000000, 4);
 		if (!query.isEmpty()) Theme.fireOutline(g, sx, fy, sw, 18, shift, 0.7f);
 		int ic = query.isEmpty() ? Theme.DIM : Theme.GOLD; // little magnifying glass
