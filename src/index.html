@@ -435,6 +435,24 @@
   </dialog>
 
   <!-- Import -->
+  <dialog id="dlg-crash">
+    <form method="dialog" class="form">
+      <div class="crash-head">
+        <span class="crash-boom">💥</span>
+        <div><div class="eyebrow" id="cr-eyebrow">Minecraft crashed</div><h2 class="hot-text" id="cr-title"></h2></div>
+      </div>
+      <p class="crash-expl" id="cr-expl"></p>
+      <div class="crash-culprits" id="cr-culprits"></div>
+      <div class="crash-actions" id="cr-actions"></div>
+      <div class="ex-status hidden" id="cr-status"><span class="on-spinner"></span><span id="cr-status-text"></span></div>
+      <details class="crash-details" id="cr-details"><summary>What the crash report says</summary><pre id="cr-lines"></pre></details>
+      <div class="row end">
+        <button value="cancel" class="btn ghost">Close</button>
+        <button type="button" class="btn hot hidden" id="cr-play">▶ Play again</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-export">
     <form method="dialog" class="form">
       <h2 class="hot-text">Share profile</h2>

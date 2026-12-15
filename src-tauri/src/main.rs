@@ -728,10 +728,24 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     let id = profile_id.clone();
     tauri::async_runtime::spawn(async move {
         let code = child.wait().await.ok().and_then(|s| s.code());
+        let mut crashed: Option<mikraze_core::crash::Diagnosis> = None;
         if let Some(st) = app2.try_state::<AppState>() {
             st.running.lock().unwrap().remove(&id);
             let _guard = st.edit_lock.lock().await;
-            mikraze_core::playtime::add(&st.paths, &id, mikraze_core::now_secs().saturating_sub(started));
+            let played = mikraze_core::now_secs().saturating_sub(started);
+            mikraze_core::playtime::add(&st.paths, &id, played);
+            if let Ok(mut p) = profiles::load(&st.paths, &id) {
+                let bad = code.map(|c| c != 0).unwrap_or(true);
+                crashed = crash_check(&st, &p, started, bad);
+                // A session that ran and closed normally: remember its mods ("what's new" next crash).
+                if crashed.is_none() && !bad && played >= 60 {
+                    p.last_good_mods = enabled_mod_files(&st.paths, &p);
+                    let _ = profiles::save(&st.paths, &p);
+                }
+            }
+        }
+        if let Some(d) = crashed {
+            let _ = app2.emit("game-crashed", CrashEvent { profile_id: id.clone(), diagnosis: d });
         }
         if let Some(w) = app2.get_webview_window("main") {
             let _ = w.show();
@@ -740,6 +754,146 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         let _ = app2.emit("game-state", GameState { profile_id: id, running: false, exit_code: code });
     });
     Ok(launched)
+}
+
+// ---------------- crashes ----------------
+
+#[derive(Clone, Serialize)]
+struct CrashEvent {
+    profile_id: String,
+    diagnosis: mikraze_core::crash::Diagnosis,
+}
+
+fn enabled_mod_files(paths: &Paths, p: &Profile) -> Vec<String> {
+    std::fs::read_dir(paths.game_dir(&p.id).join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|f| f.to_lowercase().ends_with(".jar"))
+        .collect()
+}
+
+fn seen_file(paths: &Paths, id: &str) -> std::path::PathBuf {
+    paths.instance(id).join("crash-seen.txt")
+}
+
+fn crash_seen(paths: &Paths, id: &str) -> u64 {
+    std::fs::read_to_string(seen_file(paths, id)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Looks for a crash of this profile since `since`; saves it and marks it seen.
+fn crash_check(st: &AppState, p: &Profile, since: u64, exited_badly: bool) -> Option<mikraze_core::crash::Diagnosis> {
+    let specs = st.specs.lock().unwrap().clone();
+    let d = mikraze_core::crash::diagnose(&st.paths, p, since, exited_badly, specs.as_ref(), p.renderer.uses_vulkan(st.vulkan))?;
+    mikraze_core::crash::save(&st.paths, &p.id, &d);
+    let _ = std::fs::write(seen_file(&st.paths, &p.id), d.when.max(mikraze_core::now_secs()).to_string());
+    Some(d)
+}
+
+/// Crashes Mikraze didn't see happen (games started through Prism, or with "close the launcher"):
+/// checked at start and when you come back to the window.
+#[tauri::command]
+async fn new_crashes(state: State<'_, AppState>) -> Res<Vec<CrashEvent>> {
+    let now = mikraze_core::now_secs();
+    let mut out = vec![];
+    for p in profiles::list(&state.paths) {
+        if state.running.lock().unwrap().contains(&p.id) {
+            continue;
+        }
+        let Some(last) = p.last_played else { continue };
+        // Only the latest session, and only recent ones (no surprises about last month's crash).
+        let since = last.max(crash_seen(&state.paths, &p.id) + 1).max(now.saturating_sub(2 * 86400));
+        if since > now {
+            continue;
+        }
+        if let Some(d) = crash_check(&state, &p, since, false) {
+            out.push(CrashEvent { profile_id: p.id.clone(), diagnosis: d });
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn last_crash(state: State<'_, AppState>, id: String) -> Option<mikraze_core::crash::Diagnosis> {
+    mikraze_core::crash::load(&state.paths, &id)
+}
+
+/// Does one of the crash helper's buttons.
+#[tauri::command]
+async fn crash_fix(app: AppHandle, state: State<'_, AppState>, id: String, action: mikraze_core::crash::Action) -> Res<ProfileResult> {
+    use mikraze_core::crash::Action as A;
+    if state.running.lock().unwrap().contains(&id) {
+        return Err("Close Minecraft first.".into());
+    }
+    let mut p = profiles::load(&state.paths, &id).map_err(err)?;
+    let mut report = mikraze_core::modrinth::InstallReport::default();
+    match action {
+        A::DisableMods { files } => {
+            let _guard = state.edit_lock.lock().await;
+            for f in files {
+                if f.contains(['/', '\\']) || f.contains("..") {
+                    continue;
+                }
+                match mikraze_core::health::set_enabled(&state.paths, &mut p, &f, false) {
+                    Ok(()) => report.installed.push(format!("Turned off {f}")),
+                    Err(e) => report.skipped.push(mikraze_core::modrinth::Skipped { name: f, reason: e.to_string() }),
+                }
+            }
+            profiles::save(&state.paths, &p).map_err(err)?;
+        }
+        A::SetMemory { mb } => {
+            p.ram_mb = mb.clamp(1024, 32768);
+            profiles::save(&state.paths, &p).map_err(err)?;
+            report.installed.push(format!("Memory set to {:.1} GB", p.ram_mb as f64 / 1024.0));
+        }
+        A::InstallFabricApi => {
+            activation::require(&state.paths).map_err(err)?;
+            let _guard = state.edit_lock.lock().await;
+            p.fabric_api_opt_out = false;
+            match perf::ensure_fabric_api(&state.net, &state.paths, &mut p).await {
+                Ok(_) => report.installed.push("Fabric API".into()),
+                Err(e) => return Err(format!("Couldn't get Fabric API: {e}")),
+            }
+        }
+        A::UseOpenGl => {
+            let _guard = state.edit_lock.lock().await;
+            p.renderer = Renderer::OpenGl;
+            profiles::save(&state.paths, &p).map_err(err)?;
+            let _ = perf::sync_renderer(&state.net, &state.paths, &mut p, false).await;
+            report.installed.push("Switched to OpenGL".into());
+        }
+        A::ShadersOff => {
+            mikraze_core::crash::shaders_off(&state.paths.game_dir(&p.id)).map_err(err)?;
+            report.installed.push("Shaders turned off".into());
+        }
+        A::UpdateDrivers { vendor } => {
+            use tauri_plugin_opener::OpenerExt;
+            let url = match vendor.as_str() {
+                "NVIDIA" => "https://www.nvidia.com/en-us/geforce/drivers/",
+                "AMD" => "https://www.amd.com/en/support/download/drivers.html",
+                "Intel" => "https://www.intel.com/content/www/us/en/support/detect.html",
+                _ => "https://support.microsoft.com/en-us/windows/update-drivers-manually-in-windows-ec62f46c-ff14-c91d-eead-d7126dc1f7b6",
+            };
+            app.opener().open_url(url, None::<&str>).map_err(err)?;
+        }
+        A::OpenWorlds => {
+            use tauri_plugin_opener::OpenerExt;
+            app.opener().open_path(state.paths.game_dir(&p.id).join("saves").to_string_lossy(), None::<&str>).map_err(err)?;
+        }
+        A::OpenReport => {
+            use tauri_plugin_opener::OpenerExt;
+            let d = mikraze_core::crash::load(&state.paths, &id).ok_or("No crash saved for this profile.")?;
+            let f = std::path::PathBuf::from(d.file.ok_or("This crash has no file (only the game log).")?);
+            // Only files inside this profile.
+            if !f.starts_with(state.paths.game_dir(&p.id)) {
+                return Err("That file isn't in this profile.".into());
+            }
+            app.opener().open_path(f.to_string_lossy(), None::<&str>).map_err(err)?;
+        }
+        A::ModCheck => {}
+    }
+    Ok(ProfileResult { profile: p, report })
 }
 
 // ---------------- import ----------------
@@ -1142,6 +1296,9 @@ fn main() {
             tune_profiles,
             mod_health,
             fix_mods,
+            new_crashes,
+            last_crash,
+            crash_fix,
             export_profile,
             pick_mkz,
             preview_mkz,

@@ -395,7 +395,7 @@ fn entry_for<'a>(profile: &'a mut Profile, file: &str) -> Option<&'a mut Content
     profile.content.iter_mut().find(|c| c.kind == ContentKind::Mod && c.file_name == base)
 }
 
-fn set_enabled(paths: &Paths, profile: &mut Profile, file: &str, on: bool) -> Result<()> {
+pub fn set_enabled(paths: &Paths, profile: &mut Profile, file: &str, on: bool) -> Result<()> {
     let dir = paths.game_dir(&profile.id).join(ContentKind::Mod.folder());
     let base = base_name(file).to_string();
     let (from, to) = if on { (format!("{base}.disabled"), base.clone()) } else { (base.clone(), format!("{base}.disabled")) };

@@ -95,6 +95,9 @@ pub struct Profile {
     /// You removed Fabric API on purpose: don't add it back.
     #[serde(default)]
     pub fabric_api_opt_out: bool,
+    /// Mod files of the last session that ended normally (to spot mods added since).
+    #[serde(default)]
+    pub last_good_mods: Vec<String>,
     /// Seconds played when the game was started directly by Mikraze (Prism keeps its own count).
     #[serde(default)]
     pub play_seconds: u64,
@@ -115,6 +118,7 @@ impl Profile {
             join_server: String::new(),
             hud_opt_out: false,
             fabric_api_opt_out: false,
+            last_good_mods: vec![],
             play_seconds: 0,
         }
     }

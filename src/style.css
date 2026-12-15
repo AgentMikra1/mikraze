@@ -863,3 +863,23 @@ input, select, textarea { font-family: var(--body); }
 .pc-tier small { color: var(--muted); }
 .pc-card .v.wrap { white-space: normal; line-height: 1.45; }
 #st-tune { white-space: nowrap; flex: none; }
+
+/* ---- crash helper ---- */
+#dlg-crash { max-width: 560px; }
+.crash-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+.crash-boom { font-size: 34px; filter: drop-shadow(0 0 16px rgba(255, 90, 31, .7)); animation: boom .6s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes boom { from { transform: scale(.3) rotate(-20deg); opacity: 0; } }
+.crash-head h2 { margin: 2px 0 0; line-height: 1.15; }
+.crash-expl { font-size: 14.5px; line-height: 1.55; color: var(--text); margin: 6px 0 12px; }
+.crash-culprits { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.crash-culprits:empty { display: none; }
+.crash-culprits span { font: 700 12px var(--head); padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 45, 85, .5); background: rgba(255, 45, 85, .12); color: #ffd0d8; }
+.crash-culprits span small { color: var(--dim); font-weight: 600; margin-left: 4px; }
+.crash-actions { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.crash-actions .btn { justify-content: flex-start; text-align: left; width: 100%; }
+.crash-actions .btn.done { border-color: rgba(124, 240, 164, .5); color: #b9f7cf; background: rgba(124, 240, 164, .08); }
+.crash-details { margin-bottom: 14px; border: 1px solid var(--edge); border-radius: 10px; background: rgba(0, 0, 0, .3); }
+.crash-details summary { cursor: pointer; padding: 9px 12px; font: 700 11px var(--head); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.crash-details pre { margin: 0; padding: 4px 12px 12px; max-height: 220px; overflow: auto; font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: #ffcfb8; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.chip-crash { border-color: rgba(255, 45, 85, .55) !important; color: #ffd0d8 !important; cursor: pointer; }
+.chip-crash:hover { box-shadow: 0 0 14px rgba(255, 45, 85, .35); }

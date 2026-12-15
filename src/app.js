@@ -28,6 +28,7 @@ const state = {
   playtime: {}, // profile id -> seconds played
   pc: null, // this PC's specs + what suits it (read on every PC Mikraze runs on)
   health: {}, // profile id -> { key, report }
+  crashes: {}, // profile id -> diagnosis of its last session's crash
   runStart: {}, // profile id -> ms when the current session started (live counter)
   skins: {}, // "local:<uuid>" / "prism:<name>" -> { data_url, default_name }
 };
@@ -314,6 +315,7 @@ function renderProfile() {
     `<span class="chip"><b data-count="${mods.length}">${mods.length}</b> mods</span>`,
     `<span class="chip ${boosts ? "" : "chip-cta"}" ${boosts ? "" : 'data-action="boost" title="Add the Mikraze boost mods"'}>🔥 <b data-count="${boosts}">${boosts}</b> boosts${boosts ? "" : " · add"}</span>`,
     `<span class="chip"><b>${mb(p.ram_mb)}</b> RAM</span>`,
+    state.crashes[p.id] && !state.running.has(p.id) ? `<span class="chip chip-crash" title="What happened and how to fix it">💥 <b>Last session crashed</b> · see why</span>` : "",
     `<span class="chip chip-play ${state.running.has(p.id) ? "live" : ""}" title="Time played on this profile (Mikraze + Prism)">⏱ <b data-play="${p.id}" data-long="1"></b>${playSecs(p.id) >= 60 ? " played" : ""}</span>`,
   ];
   const meta = $("p-meta");
@@ -1286,6 +1288,13 @@ function wire() {
 
   // updates
   $("ub-btn").onclick = installUpdate;
+  listen("game-crashed", (e) => showCrash(e.payload.profile_id, e.payload.diagnosis));
+  $("cr-actions").addEventListener("click", (e) => { const b = e.target.closest("[data-cri]"); if (b) crashAction(+b.dataset.cri, b); });
+  $("cr-play").onclick = () => { $("dlg-crash").close(); state.current = crashFor; renderProfile(); $("play-btn")?.click(); };
+  window.addEventListener("focus", checkNewCrashes);
+  $("p-meta").addEventListener("click", (e) => {
+    if (e.target.closest(".chip-crash")) { const p = profile(); if (p && state.crashes[p.id]) showCrash(p.id, state.crashes[p.id]); }
+  });
   $("health").addEventListener("click", (e) => {
     const p = profile();
     if (!p) return;
@@ -1594,14 +1603,15 @@ function wire() {
   });
   listen("game-state", (e) => {
     const { profile_id, running, exit_code } = e.payload;
-    if (running) { state.running.add(profile_id); state.runStart[profile_id] = Date.now(); }
+    if (running) { state.running.add(profile_id); state.runStart[profile_id] = Date.now(); delete state.crashes[profile_id]; }
     else {
       state.running.delete(profile_id);
       // Fold the live session into the saved number right away; the backend saved it too.
       if (state.runStart[profile_id]) state.playtime[profile_id] = playSecs(profile_id);
       delete state.runStart[profile_id];
       setTimeout(refreshPlaytime, 1500);
-      if (exit_code && exit_code !== 0) toast("The game crashed", `Exit code ${exit_code}. Check the Game log tab.`, true);
+      // The crash helper opens on its own ("game-crashed"); this is only the fallback.
+      if (exit_code && exit_code !== 0) setTimeout(() => { if (!$("dlg-crash").open) toast("The game closed with an error", `Exit code ${exit_code}. Check the Game log tab.`, true); }, 2500);
     }
     setProgress(null);
     renderProfile();
@@ -1802,6 +1812,72 @@ async function runFix(p, opts, busy) {
   }
 }
 
+// ---------- crash helper ----------
+let crashFor = null;
+function showCrash(profileId, d) {
+  state.crashes[profileId] = d;
+  crashFor = profileId;
+  const p = state.profiles.find((x) => x.id === profileId);
+  const when = d.when ? new Date(d.when * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  $("cr-eyebrow").textContent = `${p ? p.name : "Minecraft"} crashed${when ? " at " + when : ""}`;
+  $("cr-title").textContent = d.title;
+  $("cr-expl").textContent = d.explanation;
+  $("cr-culprits").innerHTML = d.culprits.map((c) => `<span>${esc(c.name)}${c.file ? `<small>${esc(c.file)}</small>` : ""}</span>`).join("");
+  $("cr-actions").innerHTML = d.actions.map((a, i) => `<button type="button" class="btn ${a.primary ? "hot" : "ghost"}" data-cri="${i}">${a.primary ? "⚡ " : ""}${esc(a.label)}</button>`).join("");
+  $("cr-lines").textContent = d.key_lines.length ? d.key_lines.join("\n") : d.exception || "No details in the report.";
+  $("cr-details").open = false;
+  $("cr-status").classList.add("hidden");
+  $("cr-play").classList.add("hidden");
+  if (!$("dlg-crash").open) $("dlg-crash").showModal();
+  if (p && profile()?.id === p.id) renderProfile();
+}
+async function crashAction(i, btn) {
+  const d = state.crashes[crashFor], a = d?.actions[i];
+  if (!a) return;
+  const id = crashFor;
+  if (a.action.type === "mod_check") {
+    $("dlg-crash").close();
+    state.current = id; state.view = "profile";
+    renderProfile();
+    document.querySelector('[data-tab="mods"]')?.click();
+    const p = profile();
+    if (p) { await renderHealth(p, true); $("health").scrollIntoView({ behavior: "smooth", block: "start" }); }
+    return;
+  }
+  const quiet = ["update_drivers", "open_worlds", "open_report"].includes(a.action.type);
+  btn.disabled = true;
+  if (!quiet) { $("cr-status").classList.remove("hidden", "done"); $("cr-status-text").textContent = "Working on it…"; }
+  try {
+    const res = await call("crash_fix", { id, action: a.action }, { quiet: true });
+    if (quiet) { btn.disabled = false; return; }
+    upsertProfile(res.profile);
+    btn.classList.add("done");
+    btn.textContent = "✓ " + a.label;
+    const st = $("cr-status");
+    st.classList.add("done");
+    $("cr-status-text").textContent = res.report.skipped.length
+      ? `Done, but: ${res.report.skipped.map((x) => `${x.name} (${x.reason})`).join(" · ")}`
+      : `${res.report.installed.join(" · ") || "Done"}. Try playing again.`;
+    $("cr-play").classList.remove("hidden");
+    delete state.health[id];
+    renderProfile();
+  } catch (e) {
+    btn.disabled = false;
+    $("cr-status").classList.add("hidden");
+    toast("Couldn't do that", String(e), true);
+  }
+}
+let lastCrashCheck = 0;
+async function checkNewCrashes() {
+  if (Date.now() - lastCrashCheck < 8000) return;
+  lastCrashCheck = Date.now();
+  try {
+    const list = await call("new_crashes", {}, { quiet: true });
+    for (const c of list) state.crashes[c.profile_id] = c.diagnosis;
+    if (list.length && !$("dlg-crash").open) showCrash(list[0].profile_id, list[0].diagnosis);
+  } catch {}
+}
+
 // ---------- memory (RAM) ----------
 function gbToMb(v) {
   const n = parseFloat(String(v).replace(",", "."));
@@ -1847,6 +1923,7 @@ async function saveRam(v) {
   state.prism = b.prism;
   state.playtime = b.playtime || {};
   setTimeout(loadPc, 300);
+  setTimeout(checkNewCrashes, 1500);
   if (b.open_file) setTimeout(() => openMkz(b.open_file), 600);
   setInterval(() => { if (state.running.size) updatePlayChips(); }, 15000);
   window.addEventListener("focus", refreshPlaytime);

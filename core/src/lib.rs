@@ -3,6 +3,7 @@
 pub mod activation;
 pub mod auth;
 pub mod compat;
+pub mod crash;
 pub mod fabric;
 pub mod health;
 pub mod hud;
