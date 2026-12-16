@@ -1,4 +1,5 @@
 // Mikraze code server (Cloudflare Worker + KV).
+export { Social } from "./social.js";
 // Testers redeem a code once; it gets locked to their PC. The owner can list, create,
 // revoke, reset and delete codes. Owner calls must be signed with the owner's private
 // key, which never leaves the owner's PC; this server only knows the public key.
@@ -253,6 +254,31 @@ async function live(request, env, url) {
   return stub.fetch(fwd);
 }
 
+/** Mikraze Friends: one WebSocket per launcher/game, after checking the player's token. */
+async function social(request, env, url) {
+  if (request.headers.get("upgrade") !== "websocket") return json({ ok: false, message: "WebSocket only." }, 426);
+  if (!env.SOCIAL) return json({ ok: false, message: "Friends aren't set up on this server." }, 501);
+  const uuid = cleanUuid(url.searchParams.get("uuid"));
+  const name = String(url.searchParams.get("name") || "");
+  const client = url.searchParams.get("client") === "game" ? "game" : "launcher";
+  if (!UUID_RE.test(uuid) || !/^[A-Za-z0-9_]{1,16}$/.test(name)) return json({ ok: false, message: "Bad request." }, 400);
+  const who = await tokenOwner(env, url.searchParams.get("token"));
+  if (!who) return json({ ok: false, message: "Not allowed." }, 401);
+  // The account must be yours: first Mikraze user to use it owns it (same as cosmetics).
+  const index = await loadIndex(env);
+  const entry = index[uuid];
+  if (entry && entry.w !== who) return json({ ok: false, message: "Not your account." }, 403);
+  if (!entry || entry.n !== name) {
+    if (!entry && Object.values(index).filter((e) => e.w === who).length >= MAX_ACCOUNTS)
+      return json({ ok: false, message: `One Mikraze code can use up to ${MAX_ACCOUNTS} accounts.` }, 403);
+    index[uuid] = { n: name, c: entry ? entry.c : { badge: "mikraze" }, w: who, t: Date.now() };
+    await env.CODES.put("cos:index", JSON.stringify(index));
+  }
+  const stub = env.SOCIAL.get(env.SOCIAL.idFromName("global"));
+  const q = new URLSearchParams({ uuid, name, who, client });
+  return stub.fetch(new Request(`https://social/connect?${q}`, request));
+}
+
 const EMOTE_RE = /^[a-z0-9_]{1,24}$/;
 
 /** One per Minecraft server address. Relays emotes between the Mikraze players in it. */
@@ -299,6 +325,7 @@ export default {
     try {
       if (request.method === "GET" && pathname === "/") return json({ ok: true, service: "mikraze-codes" });
       if (pathname === "/live") return live(request, env, url);
+      if (pathname === "/social") return social(request, env, url);
       if (request.method === "GET" && pathname === "/cos/all") return cosAll(env);
       if (request.method === "POST" && pathname === "/cos/token") return cosToken(request, env, await request.text());
       if (request.method !== "POST") return json({ ok: false, message: "Use POST." }, 405);

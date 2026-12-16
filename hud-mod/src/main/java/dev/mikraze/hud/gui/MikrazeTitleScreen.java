@@ -350,11 +350,15 @@ public class MikrazeTitleScreen extends Screen {
 		// Open the full Mikraze menu / the wardrobe
 		int bh = 20, gap = 4;
 		int byy = Math.min(y, height - 44);
-		int half = (pw - gap) / 2;
-		fireButton(g, px, byy, half, bh, "Mikraze menu", "panel:menu", mx, my, a, () -> minecraft.setScreen(new MikrazeScreen()),
+		int third = (pw - gap * 2) / 3;
+		fireButton(g, px, byy, third, bh, "Menu", "panel:menu", mx, my, a, () -> minecraft.setScreen(new MikrazeScreen()),
 			"All " + Modules.ALL.size() + " modules. In game: " + MikrazeHud.MENU_KEY.getTranslatedKeyMessage().getString());
-		fireButton(g, px + half + gap, byy, pw - half - gap, bh, "Cosmetics", "panel:cos", mx, my, a, () -> minecraft.setScreen(new WardrobeScreen(this)),
+		fireButton(g, px + third + gap, byy, third, bh, "Cosmetics", "panel:cos", mx, my, a, () -> minecraft.setScreen(new WardrobeScreen(this)),
 			"Capes, hats, wings, pets and emotes only Mikraze players see");
+		int n = dev.mikraze.hud.social.Social.unreadTotal();
+		fireButton(g, px + (third + gap) * 2, byy, pw - (third + gap) * 2, bh, n > 0 ? "Friends " + (n > 99 ? "99+" : n) : "Friends", "panel:friends", mx, my, a,
+			() -> minecraft.setScreen(new FriendsScreen(this)), "Chat with friends and join their servers. In game: "
+				+ MikrazeHud.FRIENDS_KEY.getTranslatedKeyMessage().getString());
 	}
 
 	private void fireButton(GuiGraphics g, int x, int y, int w, int h, String lbl, String key, int mx, int my, float a, Runnable action, String tip) {

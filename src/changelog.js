@@ -3,6 +3,19 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.11.0",
+    title: "Mikraze Friends",
+    items: [
+      ["👥", "Friends", "Add friends by their Minecraft name in the new Friends page (launcher) or by pressing O in game. They need Mikraze too."],
+      ["💬", "Chat", "Message friends from the launcher or in game. Your chats follow you between both, and you get a pop-up for new messages."],
+      ["🌍", "See where they play", "See who's online, who's in game and which server they're on, live, with their skin."],
+      ["▶", "Join with one click", "Join a friend's server from the launcher (it starts the right profile for you) or straight from the game."],
+      ["✉", "Invites", "On a server? Invite a friend and they get a pop-up with a Join button."],
+      ["🌙", "Status", "Set Online, Away, Do not disturb (no pop-ups) or Invisible, add a status line, and choose whether friends see your server."],
+      ["🚫", "Block", "Remove or block anyone. Blocked players can't send you requests, and they aren't told."],
+    ],
+  },
+  {
     version: "0.10.0",
     title: "The HUD updates itself",
     items: [

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod media;
+mod social;
 
 use mikraze_core::activation;
 use mikraze_core::auth::{self, AccountInfo, AccountStore, DeviceCode};
@@ -561,6 +562,100 @@ struct AccountsState {
     prism: Option<PrismInfo>,
 }
 
+/// Who the launcher plays as right now (same choice as Play makes): (uuid without dashes, name).
+fn current_identity(paths: &Paths) -> Option<(String, String)> {
+    let settings = Settings::load(paths);
+    let store = AccountStore::load(paths);
+    let has_own_msa = store.active_account().map(|a| a.kind == auth::AccountKind::Microsoft).unwrap_or(false);
+    let prism_info = prism::detect(&settings.prism_exe);
+    let use_prism = match settings.launch_mode {
+        LaunchMode::Prism => true,
+        LaunchMode::Direct => false,
+        LaunchMode::Auto => match settings.account_source {
+            AccountSource::Prism => true,
+            AccountSource::Local => false,
+            AccountSource::Auto => !has_own_msa && prism_info.as_ref().map(|p| !p.accounts.is_empty()).unwrap_or(false),
+        },
+    };
+    let clean = |u: &str| u.replace('-', "").to_lowercase();
+    if use_prism {
+        let p = prism_info?;
+        let name = if p.accounts.iter().any(|a| a == &settings.prism_account) {
+            settings.prism_account.clone()
+        } else {
+            p.default_account.clone().or_else(|| p.accounts.first().cloned())?
+        };
+        let prof = p.profiles.iter().find(|x| x.name == name)?;
+        return Some((clean(&prof.uuid), prof.name.clone()));
+    }
+    let a = store.active_account()?;
+    Some((clean(&a.uuid), a.name.clone()))
+}
+
+async fn social_login(app: &AppHandle) -> Result<social::Login, String> {
+    let st = app.state::<AppState>();
+    let (uuid, name) = current_identity(&st.paths).ok_or("Add or pick an account (top right) to use Friends.")?;
+    if uuid.len() != 32 {
+        return Err("This account has no Minecraft ID yet. Pick another account.".into());
+    }
+    // Testing against `wrangler dev`.
+    if let (Ok(server), Ok(token)) = (std::env::var("MIKRAZE_TEST_SOCIAL"), std::env::var("MIKRAZE_TEST_SOCIAL_TOKEN")) {
+        return Ok(social::Login { uuid, name, token, server });
+    }
+    let token = mikraze_core::cosmetics::token(&st.paths, &st.net)
+        .await
+        .ok_or("Friends need a Mikraze code on this PC (or the owner key).")?;
+    Ok(social::Login { uuid, name, token, server: activation::SERVER.to_string() })
+}
+
+#[tauri::command]
+fn social_status(social: State<'_, Arc<social::Social>>) -> social::Status {
+    social.status()
+}
+
+#[tauri::command]
+fn social_send(social: State<'_, Arc<social::Social>>, msg: serde_json::Value) -> Res<bool> {
+    Ok(social.send(msg.to_string()))
+}
+
+/// Links in friends' messages open in the browser (web links only).
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Res<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2000 {
+        return Err("Only web links open.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+fn social_reconnect(social: State<'_, Arc<social::Social>>) {
+    social.reconnect();
+}
+
+#[derive(Serialize)]
+struct FriendSkin {
+    uuid: String,
+    skin: Option<mikraze_core::skins::Skin>,
+}
+
+/// Skin heads for friends (cached; offline accounts get their default skin).
+#[tauri::command]
+async fn friend_skins(state: State<'_, AppState>, uuids: Vec<String>) -> Res<Vec<FriendSkin>> {
+    use mikraze_core::skins;
+    let mut out = vec![];
+    for u in uuids.into_iter().take(250) {
+        if u.len() != 32 || !u.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let skin = match skins::online_skin(&state.net, &state.paths, &u, None).await {
+            Ok(s) => Some(s),
+            Err(_) => skins::default_skin(&state.paths, &u),
+        };
+        out.push(FriendSkin { uuid: u, skin });
+    }
+    Ok(out)
+}
+
 /// The account switcher: pick a Prism account (online) or one of Mikraze's own (offline/Microsoft).
 #[tauri::command]
 fn select_account(state: State<'_, AppState>, source: String, id: String) -> Res<AccountsState> {
@@ -738,7 +833,7 @@ fn after_launch_without_tracking(app: &AppHandle, mode: &AfterLaunch) {
 }
 
 #[tauri::command]
-async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: String) -> Res<LaunchInfo> {
+async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: String, join: Option<String>) -> Res<LaunchInfo> {
     activation::require(&state.paths).map_err(err)?;
     if state.running.lock().unwrap().contains(&profile_id) {
         return Err("This profile is already running.".into());
@@ -754,6 +849,11 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
     }
     // Cosmetics login for the HUD mod (capes, emotes... seen by other Mikraze players).
     mikraze_core::cosmetics::prepare(&state.paths, &state.net, &profile.id).await;
+    // "Join" from Friends: quick-join their server this time only (not saved in the profile).
+    let saved_join = profile.join_server.clone();
+    if let Some(j) = join.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
+        profile.join_server = j.chars().filter(|c| !c.is_whitespace()).take(100).collect();
+    }
     let mut store = AccountStore::load(&state.paths);
 
     // Decide how to start: our own Microsoft login, Prism, or direct/offline.
@@ -786,6 +886,7 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         let started = mikraze_core::now_secs();
         let mut p = profile.clone();
         p.last_played = Some(started);
+        p.join_server = saved_join.clone();
         let _ = profiles::save(&state.paths, &p);
         if settings.after_launch == AfterLaunch::Close {
             after_launch_without_tracking(&app, &settings.after_launch);
@@ -1494,6 +1595,9 @@ fn main() {
             };
             mikraze_core::playtime::settle_unwatched(&state.paths);
             app.manage(state);
+            // Mikraze Friends: stays connected in the background as the selected account.
+            app.manage(Arc::new(social::Social::default()));
+            social::start(app.handle().clone(), |h: AppHandle| async move { social_login(&h).await });
             // Read this PC's hardware in the background (it differs on every PC Mikraze runs on).
             let h = app.handle().clone();
             std::thread::spawn(move || {
@@ -1524,6 +1628,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            social_status,
+            social_send,
+            social_reconnect,
+            open_url,
+            friend_skins,
             bootstrap,
             game_versions,
             create_profile,

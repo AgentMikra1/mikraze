@@ -166,8 +166,17 @@ public class MikrazeScreen extends Screen {
 		Theme.fireOutline(g, cosX, fy, cosW, 18, shift, cosHov ? 1f : 0.5f);
 		g.drawString(f, cos, cosX + 10, fy + 5, Theme.TEXT, false);
 		hits.add(new Hit(cosX, fy, cosW, 18, 0, () -> minecraft.setScreen(new WardrobeScreen(this))));
+		// Friends
+		int unread = dev.mikraze.hud.social.Social.unreadTotal();
+		String fl = unread > 0 ? "Friends " + unread : "Friends";
+		int frW = f.width(fl) + 20, frX = cosX + cosW + 6;
+		boolean frHov = in(lmx, lmy, frX, fy, frW, 18);
+		Theme.rect(g, frX, fy, frW, 18, frHov ? 0x60FF5A1F : 0x30FF5A1F, 4);
+		Theme.fireOutline(g, frX, fy, frW, 18, shift, frHov ? 1f : 0.5f);
+		g.drawString(f, fl, frX + 10, fy + 5, Theme.TEXT, false);
+		hits.add(new Hit(frX, fy, frW, 18, 0, () -> minecraft.setScreen(new FriendsScreen(this))));
 		// Search box
-		int sx = cosX + cosW + 8, sw = Math.min(150, pw - ew - cosW - 96);
+		int sx = frX + frW + 8, sw = Math.min(150, pw - ew - cosW - frW - 102);
 		Theme.rect(g, sx, fy, sw, 18, query.isEmpty() ? 0x40000000 : 0x80000000, 4);
 		if (!query.isEmpty()) Theme.fireOutline(g, sx, fy, sw, 18, shift, 0.7f);
 		int ic = query.isEmpty() ? Theme.DIM : Theme.GOLD; // little magnifying glass

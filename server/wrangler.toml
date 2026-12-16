@@ -15,9 +15,18 @@ id = "ae0d44d4421c46268fe9b014fe263f78"
 name = "LIVE"
 class_name = "Live"
 
+# Mikraze Friends (one object for everyone, with its own SQLite database).
+[[durable_objects.bindings]]
+name = "SOCIAL"
+class_name = "Social"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Live"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Social"]
 
 [observability]
 enabled = true

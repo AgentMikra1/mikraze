@@ -71,6 +71,9 @@ public final class CosmeticsNet {
 		}
 	}
 
+	public static String server() { return server; }
+	public static String token() { return token; }
+
 	/** Whether your outfit can be shared (the launcher gave us a token). */
 	public static boolean canShare() { return token != null && !token.isEmpty(); }
 

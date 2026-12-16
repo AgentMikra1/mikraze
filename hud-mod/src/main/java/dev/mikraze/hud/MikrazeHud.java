@@ -24,6 +24,7 @@ public class MikrazeHud implements ClientModInitializer {
 	public static final KeyMapping ZOOM_KEY = new KeyMapping("key.mikraze.zoom", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_C, CATEGORY);
 	public static final KeyMapping FREELOOK_KEY = new KeyMapping("key.mikraze.freelook", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_ALT, CATEGORY);
 	public static final KeyMapping EMOTE_KEY = new KeyMapping("key.mikraze.emotes", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, CATEGORY);
+	public static final KeyMapping FRIENDS_KEY = new KeyMapping("key.mikraze.friends", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, CATEGORY);
 	public static final KeyMapping COSMETICS_KEY = new KeyMapping("key.mikraze.cosmetics", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, CATEGORY);
 
 	private static boolean menuWasDown;
@@ -40,6 +41,8 @@ public class MikrazeHud implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(FREELOOK_KEY);
 		KeyBindingHelper.registerKeyBinding(EMOTE_KEY);
 		KeyBindingHelper.registerKeyBinding(COSMETICS_KEY);
+		KeyBindingHelper.registerKeyBinding(FRIENDS_KEY);
+		dev.mikraze.hud.social.Social.register();
 		dev.mikraze.hud.cosmetics.Wardrobe.load();
 		dev.mikraze.hud.cosmetics.CosmeticsNet.register();
 		dev.mikraze.hud.cosmetics.Emotes.register();
@@ -64,6 +67,9 @@ public class MikrazeHud implements ClientModInitializer {
 
 			while (EMOTE_KEY.consumeClick()) {
 				if (mc.screen == null && mc.player != null) mc.setScreen(new dev.mikraze.hud.gui.EmoteWheelScreen());
+			}
+			while (FRIENDS_KEY.consumeClick()) {
+				if (mc.screen == null) mc.setScreen(new dev.mikraze.hud.gui.FriendsScreen(null));
 			}
 			while (COSMETICS_KEY.consumeClick()) {
 				if (mc.screen == null) mc.setScreen(new dev.mikraze.hud.gui.WardrobeScreen(null));

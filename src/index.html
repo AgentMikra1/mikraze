@@ -79,6 +79,7 @@
       <nav id="profile-list" class="profile-list"></nav>
       <button id="new-profile-btn" class="new-card"><span class="plus">+</span> New profile</button>
       <div class="rail-nav">
+        <button id="friends-btn" class="nav-btn"><span class="nav-ico">👥</span> Friends <span id="friends-count" class="count hot hidden">0</span></button>
         <button id="replays-btn" class="nav-btn"><span class="nav-ico">🎬</span> Replays <span id="replay-count" class="count hidden">0</span></button>
         <button id="import-btn" class="nav-btn"><span class="nav-ico">⇪</span> Import</button>
       </div>
@@ -218,6 +219,20 @@
           </div>
         </div>
       </section>
+      <section id="friends-view" class="hidden">
+        <div class="fr-wrap">
+          <aside class="fr-side">
+            <div class="fr-me" id="fr-me"></div>
+            <form class="fr-add" id="fr-add" autocomplete="off">
+              <input id="fr-add-name" maxlength="16" placeholder="Add a friend by Minecraft name" spellcheck="false" />
+              <button class="btn small hot" type="submit">Add</button>
+            </form>
+            <div class="fr-list" id="fr-list"></div>
+          </aside>
+          <section class="fr-chat" id="fr-chat"></section>
+        </div>
+      </section>
+
       <section id="replays-view" class="hidden">
         <div class="rp-head">
           <div>
@@ -570,5 +585,6 @@
   <script src="changelog.js"></script>
   <script src="effects.js"></script>
   <script src="app.js"></script>
+  <script src="friends.js"></script>
 </body>
 </html>

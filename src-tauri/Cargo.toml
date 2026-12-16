@@ -1,6 +1,6 @@
 [package]
 name = "mikraze"
-version = "0.10.0"
+version = "0.11.0"
 description = "A lean Minecraft launcher: Fabric, performance mods and Vulkan by default."
 edition = "2021"
 
@@ -20,6 +20,9 @@ tokio = { version = "1", features = ["sync", "io-util", "process", "time"] }
 rand = "0.8"
 sha1 = "0.10"
 hex = "0.4"
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+urlencoding = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_Foundation"] }

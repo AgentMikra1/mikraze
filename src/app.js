@@ -52,14 +52,23 @@ function prismAccount() {
 }
 
 // ---------- helpers ----------
-function toast(msg, detail = "", error = false) {
+function toast(msg, detail = "", error = false, action = null) {
   const el = document.createElement("div");
-  const life = error ? 9000 : 5000;
-  el.className = "toast" + (error ? " error" : "");
+  const life = error ? 9000 : action ? 12000 : 5000;
+  el.className = "toast" + (error ? " error" : "") + (action ? " has-action" : "");
   el.style.setProperty("--life", life + "ms");
   el.innerHTML = `<b>${esc(msg)}</b>` + (detail ? `<small>${esc(detail)}</small>` : "");
+  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 300); };
+  if (action) {
+    const btn = document.createElement("button");
+    btn.className = "btn small hot toast-act";
+    btn.textContent = action.label;
+    btn.onclick = () => { close(); action.run(); };
+    el.appendChild(btn);
+    if (action.onClick) { el.style.cursor = "pointer"; el.onclick = (e) => { if (e.target !== btn) { close(); action.onClick(); } }; }
+  }
   $("toasts").appendChild(el);
-  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 300); }, life);
+  setTimeout(close, life);
 }
 
 async function call(cmd, args, { quiet = false } = {}) {
@@ -135,8 +144,10 @@ function renderSidebar() {
   const onProfiles = state.view === "profile";
   $("empty").classList.toggle("hidden", !onProfiles || state.profiles.length > 0);
   $("profile-view").classList.toggle("hidden", !onProfiles || !profile());
-  $("replays-view").classList.toggle("hidden", onProfiles);
-  $("replays-btn").classList.toggle("active", !onProfiles);
+  $("replays-view").classList.toggle("hidden", state.view !== "replays");
+  $("replays-btn").classList.toggle("active", state.view === "replays");
+  $("friends-view").classList.toggle("hidden", state.view !== "friends");
+  $("friends-btn").classList.toggle("active", state.view === "friends");
   if (!onProfiles) document.querySelectorAll(".pcard.active").forEach((c) => c.classList.remove("active"));
   updatePlayChips();
 }
@@ -558,8 +569,7 @@ async function createProfile() {
   }
 }
 
-async function launch() {
-  const p = profile();
+async function launch(join = null, p = profile()) {
   if (!p) return;
   const via = playVia();
   if (via === "direct" && !state.accounts.some((a) => a.active)) {
@@ -568,8 +578,9 @@ async function launch() {
   }
   state.log[p.id] = [];
   FX.burstAt($("play-btn"), 120);
-  const res = await withBusy(p.id, () => call("launch_game", { profileId: p.id }));
+  const res = await withBusy(p.id, () => call("launch_game", { profileId: p.id, join }));
   if (res?.via === "prism") toast("Starting through Prism 🔥", `Playing online as ${res.account || "your Prism account"}. The game log is in Prism.`);
+  return res;
 }
 
 async function startMicrosoftLogin() {
@@ -1742,6 +1753,7 @@ function wire() {
   });
   listen("game-state", (e) => {
     const { profile_id, running, exit_code, starting } = e.payload;
+    if (!starting && window.Friends) Friends.gameState(profile_id, running);
     if (starting) state.starting.add(profile_id); else state.starting.delete(profile_id);
     if (starting) { renderProfile(); return; }
     if (running) { state.running.add(profile_id); state.runStart[profile_id] = Date.now(); delete state.crashes[profile_id]; }
