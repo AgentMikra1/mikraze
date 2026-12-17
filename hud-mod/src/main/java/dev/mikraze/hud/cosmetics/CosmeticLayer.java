@@ -299,6 +299,7 @@ public class CosmeticLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
 				});
 				eyes(ps, n, 2.6f, 0xFF101010);
 			}
+			case "dune_void" -> VoidPet.draw(ps, n, light, t);
 			default -> {}
 		}
 	}

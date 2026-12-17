@@ -17,12 +17,14 @@ final class Voxel {
 
 	static RenderType solid() { return RenderTypes.entityCutoutNoCull(WHITE); }
 	static RenderType clear() { return RenderTypes.entityTranslucent(WHITE); }
-	static RenderType glow() { return RenderTypes.entityTranslucentEmissive(WHITE); }
+	static RenderType glow() { return RenderTypes.eyes(WHITE); } // full light, never shaded
 
 	interface Draw { void draw(Emit e); }
 
 	static void submit(PoseStack ps, SubmitNodeCollector nodes, RenderType type, int light, Draw d) {
-		nodes.submitCustomGeometry(ps, type, (pose, vc) -> d.draw(new Emit(pose, vc, light)));
+		// See-through parts go after everything solid; otherwise what's behind them can paint over them.
+		int order = type == glow() ? 2 : type == clear() ? 1 : 0;
+		nodes.order(order).submitCustomGeometry(ps, type, (pose, vc) -> d.draw(new Emit(pose, vc, light)));
 	}
 
 	static final class Emit {
@@ -50,6 +52,17 @@ final class Voxel {
 		/** A cube of size s centred on (x, y, z). */
 		void cube(float x, float y, float z, float s, int argb) {
 			box(x - s / 2, y - s / 2, z - s / 2, x + s / 2, y + s / 2, z + s / 2, argb);
+		}
+
+		/** Only the far walls of a box: a glow around something that doesn't cover it. Use with glow(). */
+		void aura(float h, int argb) {
+			float k = h / 16;
+			quad(-k, -k, -k, -k, -k, k, k, -k, k, k, -k, -k, 0, 1, 0, argb);
+			quad(-k, k, -k, k, k, -k, k, k, k, -k, k, k, 0, -1, 0, argb);
+			quad(-k, -k, -k, k, -k, -k, k, k, -k, -k, k, -k, 0, 0, 1, argb);
+			quad(-k, -k, k, -k, k, k, k, k, k, k, -k, k, 0, 0, -1, argb);
+			quad(-k, -k, -k, -k, k, -k, -k, k, k, -k, -k, k, 1, 0, 0, argb);
+			quad(k, -k, -k, k, -k, k, k, k, k, k, k, -k, -1, 0, 0, argb);
 		}
 
 		private void quad(float x1, float y1, float z1, float x2, float y2, float z2, float x3, float y3, float z3,

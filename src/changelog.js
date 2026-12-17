@@ -3,6 +3,17 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.12.0",
+    title: "Mikraze × Dune",
+    items: [
+      ["🟣", "The Dune collab", "A new violet Dune Collab button in the Cosmetics menu opens Dune's own collection: two animated HD capes and a pet."],
+      ["🌬", "Dune cape", "A glowing D that slowly breathes in and out on deep purple cloth, with light running over it and sparks drifting up."],
+      ["⚡", "Lightning 7 cape", "Lightning strikes out of the storm and forms a 7 as it hits the ground, over and over."],
+      ["👾", "Voidling", "A little creature made of void: crystal horns, a ring of broken space and Dune's D on its back."],
+      ["🧥", "Wavy capes", "Every cape now moves like cloth: a slow breeze when you stand, ripples when you run. Turn it off under Right Shift → Cosmetics → Wavy capes."],
+    ],
+  },
+  {
     version: "0.11.0",
     title: "Mikraze Friends",
     items: [

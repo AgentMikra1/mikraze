@@ -9,14 +9,22 @@ import java.util.Map;
 public final class Catalog {
 	private Catalog() {}
 
-	/** color: the swatch shown in the wardrobe. frames: >1 for animated capes. */
-	public record Item(String id, String name, Slot slot, int color, int frames, String symbol) {}
+	/**
+	 * color: the swatch shown in the wardrobe. frames: >1 for animated capes. fps: set for HD capes (see Capes).
+	 * collab: whose collection it's in ("dune"), or "" for the normal tabs.
+	 */
+	public record Item(String id, String name, Slot slot, int color, int frames, String symbol, int fps, String collab) {
+		public boolean hd() { return fps > 0; }
+	}
 
 	public static final Map<String, Item> BY_KEY = new LinkedHashMap<>();
 
 	private static void add(Slot s, String id, String name, int color) { add(s, id, name, color, 1, ""); }
 	private static void add(Slot s, String id, String name, int color, int frames, String symbol) {
-		BY_KEY.put(s.key + ":" + id, new Item(id, name, s, color, frames, symbol));
+		BY_KEY.put(s.key + ":" + id, new Item(id, name, s, color, frames, symbol, 0, ""));
+	}
+	private static void collab(String who, Slot s, String id, String name, int color, int frames, int fps) {
+		BY_KEY.put(s.key + ":" + id, new Item(id, name, s, color, frames, "", fps, who));
 	}
 
 	static {
@@ -90,13 +98,25 @@ public final class Catalog {
 		add(Slot.BADGE, "music", "Music", 0xFF4FC3FF, 1, "♫");
 		add(Slot.BADGE, "flower", "Flower", 0xFFFFA3CC, 1, "✿");
 		add(Slot.BADGE, "skull", "Skull", 0xFFE8E8E8, 1, "☠");
+		// Mikraze x Dune (its own tab)
+		collab("dune", Slot.CAPE, "dune_d", "Dune", 0xFF9B4DFF, 64, 16);
+		collab("dune", Slot.CAPE, "dune_seven", "Lightning 7", 0xFFB472FF, 64, 20);
+		collab("dune", Slot.PET, "dune_void", "Voidling", 0xFF7A2CF0, 1, 0);
 	}
 
 	public static Item get(Slot s, String id) { return id == null ? null : BY_KEY.get(s.key + ":" + id); }
 
+	/** Everything in one collab's collection. */
+	public static List<Item> collab(String who) {
+		List<Item> out = new ArrayList<>();
+		for (Item i : BY_KEY.values()) if (i.collab().equals(who)) out.add(i);
+		return out;
+	}
+
+	/** The normal items for a slot (collab items have their own tab). */
 	public static List<Item> in(Slot s) {
 		List<Item> out = new ArrayList<>();
-		for (Item i : BY_KEY.values()) if (i.slot() == s) out.add(i);
+		for (Item i : BY_KEY.values()) if (i.slot() == s && i.collab().isEmpty()) out.add(i);
 		return out;
 	}
 
