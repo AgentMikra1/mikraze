@@ -3,6 +3,17 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.14.0",
+    title: "Mikraze × Mikra",
+    items: [
+      ["🔥", "The Mikra collab", "A new MIKRA button in the Cosmetics menu (Right Shift) opens the Blaze set: three animated capes and two fire auras."],
+      ["Ⓜ", "Forged M", "Fire whooshes across a molten gold M, which glows where the flames pass."],
+      ["⚡", "Ember Storm", "Lightning strikes cracked obsidian and sends light racing through the lava veins (one bolt hits the M)."],
+      ["🐦‍🔥", "Phoenix", "A fire phoenix gathers from sparks, beats its wings, then bursts and comes back."],
+      ["⭕", "Fire Ring & Ember Vortex", "A ring of fire around your feet, or embers spiralling up around you."],
+    ],
+  },
+  {
     version: "0.13.0",
     title: "Skins",
     items: [

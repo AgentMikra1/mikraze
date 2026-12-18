@@ -31,7 +31,10 @@ public class CosmeticLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
 		if (st.isInvisible || st.isSpectator) return;
 		UUID id = uuidOf(st);
 		Catalog.Item hat = Wardrobe.item(id, Slot.HAT), wings = Wardrobe.item(id, Slot.WINGS), pet = Wardrobe.item(id, Slot.PET);
-		if (hat == null && wings == null && pet == null) return;
+		Catalog.Item aura = Wardrobe.item(id, Slot.AURA);
+		if (aura != null && !aura.collab().equals("mikra")) aura = null; // the others are particles (Effects)
+		if (aura != null && !dev.mikraze.hud.module.Modules.COSMETICS.particles.get()) aura = null;
+		if (hat == null && wings == null && pet == null && aura == null) return;
 		float t = time() + (id == null ? 0 : (id.hashCode() & 255) / 40f);
 		PlayerModel m = getParentModel();
 		if (hat != null && st.headEquipment.isEmpty()) {
@@ -45,6 +48,11 @@ public class CosmeticLayer extends RenderLayer<AvatarRenderState, PlayerModel> {
 			m.body.translateAndRotate(ps);
 			boolean flying = st.fallFlyingTimeInTicks > 0 || !st.isInWater && st.walkAnimationSpeed > 0.6f;
 			wings(wings.id(), ps, nodes, light, t, flying);
+			ps.popPose();
+		}
+		if (aura != null) {
+			ps.pushPose();
+			MikraAuras.draw(aura.id(), ps, nodes, t);
 			ps.popPose();
 		}
 		if (pet != null) {

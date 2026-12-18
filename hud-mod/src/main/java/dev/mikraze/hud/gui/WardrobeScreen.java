@@ -23,10 +23,20 @@ import org.joml.Vector3f;
 
 /** Pick your cape, hat, wings, pet, aura, trail, badge and emote wheel. */
 public class WardrobeScreen extends Screen {
-	private enum Tab { CAPE, HAT, WINGS, PET, AURA, TRAIL, BADGE, EMOTES, DUNE }
-	/** The tabs in the row; the Dune collab has its own button in the header. */
+	private enum Tab { CAPE, HAT, WINGS, PET, AURA, TRAIL, BADGE, EMOTES, DUNE, MIKRA }
+	/** The tabs in the row; each collab has its own button in the header. */
 	private static final Tab[] ROW = {Tab.CAPE, Tab.HAT, Tab.WINGS, Tab.PET, Tab.AURA, Tab.TRAIL, Tab.BADGE, Tab.EMOTES};
-	private static final int VIOLET = 0xFF9B4DFF, LILAC = 0xFFD9ADFF, DEEP = 0xFF4A1C96;
+
+	/** A collab collection: its tab, catalogue key, header button, banner text and colours. */
+	private record Collab(Tab tab, String key, String button, char glyph, String title, String blurb,
+		int main, int light, int deep, int panel, int card, int cardHover, int btnOn, int btnHover, int btnOff, int banner, int text, int dim) {}
+	private static final Collab DUNE = new Collab(Tab.DUNE, "dune", "DUNE", 'D', "MIKRAZE × DUNE", "The Dune collection: pick a cape and take the Voidling along",
+		0xFF9B4DFF, 0xFFD9ADFF, 0xFF4A1C96, 0xF00C0716, 0xFF170A2E, 0xFF2A1250, 0xFF7A2CF0, 0xFF3A1672, 0xFF241046, 0xFF1A0A36, 0xFFF0E0FF, 0xFF9A82B8);
+	private static final Collab MIKRA = new Collab(Tab.MIKRA, "mikra", "MIKRA", 'M', "MIKRAZE × MIKRA", "The Blaze set: three burning capes and two fire auras",
+		0xFFFF6A1F, 0xFFFFD27A, 0xFF8A1A06, 0xF0140806, 0xFF241008, 0xFF3A180A, 0xFFE8420C, 0xFF4A1C0A, 0xFF2C1008, 0xFF2A0E06, 0xFFFFF0DC, 0xFFC09070);
+	private static final Collab[] COLLABS = {MIKRA, DUNE};
+	private static final int VIOLET = 0xFF9B4DFF, LILAC = 0xFFD9ADFF;
+	private static Collab collabOf(Tab t) { for (Collab c : COLLABS) if (c.tab() == t) return c; return null; }
 	private static Tab lastTab = Tab.CAPE;
 
 	private final Screen parent;
@@ -70,10 +80,11 @@ public class WardrobeScreen extends Screen {
 		Font f = font;
 		int pw = Math.min(540, width - 20), ph = Math.min(320, height - 20);
 		int px = (width - pw) / 2, py = (height - ph) / 2;
-		boolean dune = tab == Tab.DUNE;
-		Theme.glow(g, px, py, pw, ph, dune ? VIOLET : Theme.EMBER, 1f);
-		Theme.rect(g, px, py, pw, ph, dune ? 0xF00C0716 : Theme.PANEL, 6);
-		if (dune) duneOutline(g, px, py, pw, ph, 0.9f);
+		Collab col = collabOf(tab);
+		boolean dune = col != null;
+		Theme.glow(g, px, py, pw, ph, dune ? col.main() : Theme.EMBER, 1f);
+		Theme.rect(g, px, py, pw, ph, dune ? col.panel() : Theme.PANEL, 6);
+		if (dune) collabOutline(g, col, px, py, pw, ph, 0.9f);
 		else Theme.fireOutline(g, px, py, pw, ph, Theme.time() * 0.15f, 0.9f);
 
 		// Header
@@ -84,7 +95,8 @@ public class WardrobeScreen extends Screen {
 		Theme.fireText(g, "COSMETICS", 0, 0, 0.3f, true, 1f);
 		g.pose().popMatrix();
 		g.drawString(f, Catalog.count() + " items  ·  " + Emotes.ALL.size() + " emotes", px + 34, py + 26, Theme.DIM, false);
-		duneButton(g, px + pw - 12, py + 11, mx, my);
+		int right = px + pw - 12;
+		for (Collab c : COLLABS) right = collabButton(g, c, right, py + 11, mx, my) - 6;
 
 		// Preview
 		int prevW = Math.min(140, pw / 3), prevX = px + 10, prevY = py + 42, prevH = ph - 42 - 34;
@@ -126,14 +138,15 @@ public class WardrobeScreen extends Screen {
 		// Grid
 		int gridY = ty + 20, gridH = py + ph - 34 - gridY;
 		if (dune) {
-			duneBanner(g, bodyX, gridY, bodyW);
+			collabBanner(g, col, bodyX, gridY, bodyW);
 			gridY += 30;
 			gridH -= 30;
 		}
-		int cols = dune ? 3 : Math.max(2, bodyW / 100), gap = 5;
+		int nItems = dune ? Catalog.collab(col.key()).size() : 0;
+		int cols = dune ? Math.min(nItems, 5) : Math.max(2, bodyW / 100), gap = 5;
 		int cw = (bodyW - gap * (cols - 1)) / cols, ch = dune ? Math.max(96, Math.min(gridH, (cw - 22) * 8 / 5 + 38)) : 38;
 		List<Object> items = new ArrayList<>();
-		if (dune) items.addAll(Catalog.collab("dune"));
+		if (dune) items.addAll(Catalog.collab(col.key()));
 		else if (tab == Tab.EMOTES) items.addAll(Emotes.list());
 		else { items.add(null); items.addAll(Catalog.in(slot(tab))); }
 		int rows = (items.size() + cols - 1) / cols;
@@ -148,19 +161,19 @@ public class WardrobeScreen extends Screen {
 			if (cy + ch < gridY || cy > gridY + gridH) continue;
 			boolean visible = my >= gridY && my < gridY + gridH;
 			if (items.get(i) instanceof Emotes.Emote e) emoteCard(g, e, cx, cy, cw, ch, mx, my, visible);
-			else if (dune) duneCard(g, (Catalog.Item) items.get(i), cx, cy, cw, ch, mx, my, visible);
+			else if (dune) collabCard(g, col, (Catalog.Item) items.get(i), cx, cy, cw, ch, mx, my, visible);
 			else itemCard(g, (Catalog.Item) items.get(i), cx, cy, cw, ch, mx, my, visible);
 		}
 		g.disableScissor();
 		if (contentH > gridH) {
 			int barH = Math.max(14, gridH * gridH / contentH);
 			int barY = gridY + (int) ((gridH - barH) * (scroll / Math.max(1, contentH - gridH)));
-			Theme.rect(g, bodyX + bodyW + 3, barY, 2, barH, dune ? 0x809B4DFF : 0x80FF7A2E, 1);
+			Theme.rect(g, bodyX + bodyW + 3, barY, 2, barH, dune ? Theme.alpha(col.main(), 0.5f) : 0x80FF7A2E, 1);
 		}
 
 		// Footer
 		int fy = py + ph - 26;
-		if (dune) g.fill(px + 10, fy - 6, px + pw - 10, fy - 5, 0x409B4DFF);
+		if (dune) g.fill(px + 10, fy - 6, px + pw - 10, fy - 5, Theme.alpha(col.main(), 0.25f));
 		else Theme.fireBar(g, px + 10, fy - 6, pw - 20, 1, Theme.time() * 0.15f + 0.3f, 0.25f);
 		String hint = tab == Tab.EMOTES
 			? "Click to try it  ·  right-click to put it on your wheel (hold " + MikrazeHud.EMOTE_KEY.getTranslatedKeyMessage().getString() + " in game)"
@@ -171,7 +184,7 @@ public class WardrobeScreen extends Screen {
 		String done = "Done";
 		int dw = f.width(done) + 20, dx = px + pw - 12 - dw;
 		boolean dh = in(mx, my, dx, fy, dw, 18);
-		Theme.rect(g, dx, fy, dw, 18, dh ? dune ? 0x409B4DFF : 0x40FF5A1F : 0x20FFFFFF, 4);
+		Theme.rect(g, dx, fy, dw, 18, dh ? dune ? Theme.alpha(col.main(), 0.25f) : 0x40FF5A1F : 0x20FFFFFF, 4);
 		g.drawString(f, done, dx + 10, fy + 5, Theme.TEXT, false);
 		hits.add(new Hit(dx, fy, dw, 18, 0, this::onClose));
 	}
@@ -223,74 +236,133 @@ public class WardrobeScreen extends Screen {
 
 	// ------------------------------------------------------------ Mikraze x Dune
 
-	private static int violet(float p) {
+	private static int shimmer(Collab c, float p) {
 		float k = 0.5f + 0.5f * (float) Math.sin(p * Math.PI * 2);
-		return Theme.lerpColor(DEEP, LILAC, k);
+		return Theme.lerpColor(c.deep(), c.light(), k);
 	}
 
-	private static void duneOutline(GuiGraphics g, int x, int y, int w, int h, float alpha) {
+	private static void collabOutline(GuiGraphics g, Collab c, int x, int y, int w, int h, float alpha) {
 		float t = Theme.time() * 0.2f;
 		for (int i = 2; i < w - 2; i += 3) {
 			int n = Math.min(3, w - 2 - i);
-			g.fill(x + i, y, x + i + n, y + 1, Theme.alpha(violet(i / (float) w - t), alpha));
-			g.fill(x + i, y + h - 1, x + i + n, y + h, Theme.alpha(violet(0.5f - i / (float) w - t), alpha));
+			g.fill(x + i, y, x + i + n, y + 1, Theme.alpha(shimmer(c, i / (float) w - t), alpha));
+			g.fill(x + i, y + h - 1, x + i + n, y + h, Theme.alpha(shimmer(c, 0.5f - i / (float) w - t), alpha));
 		}
-		g.fill(x, y + 2, x + 1, y + h - 2, Theme.alpha(violet(-t), alpha));
-		g.fill(x + w - 1, y + 2, x + w, y + h - 2, Theme.alpha(violet(1 - t), alpha));
-		for (int cx : new int[] {x + 1, x + w - 2}) for (int cy : new int[] {y + 1, y + h - 2}) g.fill(cx, cy, cx + 1, cy + 1, Theme.alpha(violet(-t), alpha));
+		g.fill(x, y + 2, x + 1, y + h - 2, Theme.alpha(shimmer(c, -t), alpha));
+		g.fill(x + w - 1, y + 2, x + w, y + h - 2, Theme.alpha(shimmer(c, 1 - t), alpha));
+		for (int cx : new int[] {x + 1, x + w - 2}) for (int cy : new int[] {y + 1, y + h - 2}) g.fill(cx, cy, cx + 1, cy + 1, Theme.alpha(shimmer(c, -t), alpha));
 	}
 
-	/** The collab's tab: a violet button at the right of the header. */
-	private void duneButton(GuiGraphics g, int right, int y, int mx, int my) {
-		String l = "DUNE COLLAB";
-		int w = font.width(l) + 26, h = 18, x = right - w;
-		boolean on = tab == Tab.DUNE, hov = in(mx, my, x, y, w, h);
+	/** A collab's tab button, right-aligned at `right`. Returns its left edge. */
+	private int collabButton(GuiGraphics g, Collab c, int right, int y, int mx, int my) {
+		String l = c.button();
+		int w = font.width(l) + 28, h = 18, x = right - w;
+		boolean on = tab == c.tab(), hov = in(mx, my, x, y, w, h);
 		float breath = 0.5f + 0.5f * (float) Math.sin(Theme.time() * 1.57f);
-		Theme.glow(g, x, y, w, h, VIOLET, on ? 0.9f : hov ? 0.8f : 0.2f + 0.4f * breath);
-		Theme.rect(g, x, y, w, h, on ? 0xFF7A2CF0 : hov ? 0xFF3A1672 : 0xFF241046, 5);
-		duneOutline(g, x, y, w, h, 1f);
-		dGlyph(g, x + 7, y + 4, 2, on ? 0xFFFFFFFF : Theme.lerpColor(VIOLET, LILAC, breath));
-		g.drawString(font, l, x + 19, y + 5, on ? 0xFFFFFFFF : LILAC, false);
+		Theme.glow(g, x, y, w, h, c.main(), on ? 0.9f : hov ? 0.8f : 0.2f + 0.4f * breath);
+		Theme.rect(g, x, y, w, h, on ? c.btnOn() : hov ? c.btnHover() : c.btnOff(), 5);
+		collabOutline(g, c, x, y, w, h, 1f);
+		glyph(g, c.glyph(), x + 6, y + 4, 2, on ? 0xFFFFFFFF : Theme.lerpColor(c.main(), c.light(), breath));
+		g.drawString(font, l, x + 20, y + 5, on ? 0xFFFFFFFF : c.light(), false);
 		if (hov) g.requestCursor(CursorTypes.POINTING_HAND);
-		hits.add(new Hit(x, y, w, h, 0, () -> { tab = Tab.DUNE; lastTab = Tab.DUNE; scrollTarget = 0; }));
+		hits.add(new Hit(x, y, w, h, 0, () -> { tab = c.tab(); lastTab = c.tab(); scrollTarget = 0; }));
+		return x;
 	}
 
-	private static void dGlyph(GuiGraphics g, int x, int y, int px, int c) {
-		g.fill(x, y, x + px, y + px * 5, c);
-		g.fill(x + px, y, x + px * 3, y + px, c);
-		g.fill(x + px, y + px * 4, x + px * 3, y + px * 5, c);
-		g.fill(x + px * 3, y + px, x + px * 4, y + px * 4, c);
+	/** A tiny pixel letter (D or M), 5 rows tall. */
+	private static void glyph(GuiGraphics g, char ch, int x, int y, int px, int c) {
+		String[] rows = ch == 'M' ? new String[] {"#...#", "##.##", "#.#.#", "#...#", "#...#"} : new String[] {"###.", "#..#", "#..#", "#..#", "###."};
+		if (ch == 'M') x -= px / 2;
+		for (int r = 0; r < rows.length; r++)
+			for (int k = 0; k < rows[r].length(); k++)
+				if (rows[r].charAt(k) == '#') g.fill(x + k * px, y + r * px, x + (k + 1) * px, y + (r + 1) * px, c);
 	}
 
-	private void duneBanner(GuiGraphics g, int x, int y, int w) {
-		Theme.rect(g, x, y, w, 25, 0xFF1A0A36, 5);
+	private static void dGlyph(GuiGraphics g, int x, int y, int px, int c) { glyph(g, 'D', x, y, px, c); }
+
+	private void collabBanner(GuiGraphics g, Collab c, int x, int y, int w) {
+		Theme.rect(g, x, y, w, 25, c.banner(), 5);
 		g.enableScissor(x + 2, y, x + w - 2, y + 25);
 		float t = Theme.time();
-		for (int k = 0; k < 4; k++) // dunes drifting by
-			for (int i = 0; i < w; i += 2) {
-				int top = y + 9 + k * 4 + (int) Math.round(3.2 * Math.sin(i * (0.026 + k * 0.006) + t * (0.25 + 0.12 * k) + k * 1.7));
-				g.fill(x + i, top, x + i + 2, y + 25, 0x28000000 | Theme.lerpColor(0xFF7A2CF0, 0xFF2A0C5C, k / 3f) & 0xFFFFFF);
+		if (c == DUNE) {
+			for (int k = 0; k < 4; k++) // dunes drifting by
+				for (int i = 0; i < w; i += 2) {
+					int top = y + 9 + k * 4 + (int) Math.round(3.2 * Math.sin(i * (0.026 + k * 0.006) + t * (0.25 + 0.12 * k) + k * 1.7));
+					g.fill(x + i, top, x + i + 2, y + 25, 0x28000000 | Theme.lerpColor(0xFF7A2CF0, 0xFF2A0C5C, k / 3f) & 0xFFFFFF);
+				}
+		} else {
+			for (int i = 0; i < w; i += 2) { // flames licking up along the bottom
+				double f = Math.sin(i * 0.11 + t * 3.1) * 0.5 + Math.sin(i * 0.047 - t * 1.7) * 0.5;
+				int top = y + 13 + (int) Math.round(6 * (0.5 - 0.5 * f) + 2 * Math.sin(t * 9 + i));
+				g.fill(x + i, top, x + i + 2, y + 25, 0x30FF4A12);
+				g.fill(x + i, top + 4, x + i + 2, y + 25, 0x30FFA030);
 			}
+		}
 		g.disableScissor();
-		g.drawString(font, "MIKRAZE × DUNE", x + 9, y + 4, 0xFFF0E0FF, true);
-		g.drawString(font, fit("The Dune collection: pick a cape and take the Voidling along", w - 18), x + 9, y + 14, LILAC, false);
+		g.drawString(font, c.title(), x + 9, y + 4, c.text(), true);
+		g.drawString(font, fit(c.blurb(), w - 18), x + 9, y + 14, c.light(), false);
 	}
 
-	private void duneCard(GuiGraphics g, Catalog.Item item, int x, int y, int w, int h, int mx, int my, boolean visible) {
+	private void collabCard(GuiGraphics g, Collab c, Catalog.Item item, int x, int y, int w, int h, int mx, int my, boolean visible) {
 		Slot s = item.slot();
 		boolean on = item.id().equals(Wardrobe.MINE.get(s)), hov = visible && in(mx, my, x, y, w, h);
-		Theme.rect(g, x, y, w, h, hov ? 0xFF2A1250 : 0xFF170A2E, 5);
-		if (on || hov) duneOutline(g, x, y, w, h, on ? 1f : 0.5f);
+		Theme.rect(g, x, y, w, h, hov ? c.cardHover() : c.card(), 5);
+		if (on || hov) collabOutline(g, c, x, y, w, h, on ? 1f : 0.5f);
 		int artH = h - 34, artW = Math.min(w - 12, artH * 5 / 8);
 		if (s == Slot.CAPE) {
 			int ax = x + (w - artW) / 2;
-			Theme.glow(g, ax, y + 6, artW, artH, VIOLET, hov || on ? 0.8f : 0.4f);
+			Theme.glow(g, ax, y + 6, artW, artH, c.main(), hov || on ? 0.8f : 0.4f);
 			Capes.draw(g, item, ax, y + 6, artW, artH);
-		} else voidling(g, x + w / 2f, y + 6 + artH / 2f, Math.min(w, artH) / 15f);
-		g.drawCenteredString(font, fit(item.name(), w - 8), x + w / 2, y + h - 23, 0xFFF0E0FF);
-		g.drawCenteredString(font, fit(on ? "Wearing" : s == Slot.CAPE ? "Animated cape" : "Void pet", w - 8), x + w / 2, y + h - 12, on ? LILAC : 0xFF9A82B8);
+		} else if (s == Slot.AURA) aura(g, item.id(), x + w / 2f, y + 6 + artH / 2f, Math.min(w - 8, artH));
+		else voidling(g, x + w / 2f, y + 6 + artH / 2f, Math.min(w, artH) / 15f);
+		String kind = s == Slot.CAPE ? (w > 90 ? "Animated cape" : "Cape") : s == Slot.AURA ? "Aura" : "Pet";
+		g.drawCenteredString(font, fit(item.name(), w - 2), x + w / 2, y + h - 23, c.text());
+		g.drawCenteredString(font, fit(on ? "Wearing" : kind, w - 8), x + w / 2, y + h - 12, on ? c.light() : c.dim());
 		if (hov) g.requestCursor(CursorTypes.POINTING_HAND);
 		hits.add(new Hit(x, y, w, h, 0, () -> wear(s, on ? null : item.id()), clipY, clipH));
+	}
+
+	/** A flat preview of a Mikra aura: a little figure with the fire ring or the ember spiral. */
+	private static void aura(GuiGraphics g, String id, float cx, float cy, int size) {
+		float t = Theme.time(), u = size / 64f;
+		int fx = Math.round(cx), feet = Math.round(cy + 26 * u);
+		// the figure
+		int bw = Math.round(8 * u), hh = Math.round(8 * u), bh = Math.round(12 * u), lh = Math.round(12 * u);
+		boolean ring = id.equals("mikra_firering");
+		java.util.function.Consumer<Boolean> fx2 = front -> {
+			if (ring) {
+				for (int k = 0; k < 28; k++) {
+					double a = k * Math.PI * 2 / 28 + t * 0.9;
+					if (Math.sin(a) > 0 != front) continue;
+					float x = cx + (float) Math.cos(a) * 20 * u, y = feet + (float) Math.sin(a) * 4 * u;
+					float hgt = (0.55f + 0.45f * (float) Math.sin(t * 6 + k * 1.7)) * 12 * u;
+					for (int sIdx = 0; sIdx < 5; sIdx++) {
+						float f = sIdx / 4f, sz = Math.max(1, (1 - f * 0.7f) * 2.2f * u);
+						int col = f < 0.25f ? 0xFFFFE9A0 : f < 0.5f ? 0xFFFFA030 : f < 0.75f ? 0xFFFF5A12 : 0xFFB01806;
+						float yy = y - f * hgt;
+						g.fill(Math.round(x - sz), Math.round(yy - sz), Math.round(x + sz), Math.round(yy + sz), Theme.alpha(col, 1 - f * 0.6f));
+					}
+				}
+			} else {
+				for (int k = 0; k < 60; k++) {
+					float ph = ((k * 37) % 60) / 60f, p = (t * 0.32f + ph) % 1f;
+					double a = (p * 1.6 + k * 0.29) * Math.PI * 2;
+					if (Math.sin(a) > 0 != front) continue;
+					float rad = (24 - 11 * p) * u, x = cx + (float) Math.cos(a) * rad, y = feet - p * 62 * u + (float) Math.sin(a) * 7 * u;
+					float life = (float) Math.sin(Math.PI * p), sz = Math.max(1, (0.6f + 1.2f * life) * u);
+					int col = k % 3 == 0 ? 0xFFFFF0C8 : k % 3 == 1 ? 0xFFFFC23D : 0xFFFF8A1F;
+					g.fill(Math.round(x - sz), Math.round(y - sz), Math.round(x + sz), Math.round(y + sz), Theme.alpha(col, life));
+				}
+			}
+		};
+		fx2.accept(false);
+		int top = feet - lh - bh - hh;
+		g.fill(fx - bw / 2, top, fx + bw / 2, top + hh, 0xFF3A2A22);
+		g.fill(fx - bw / 2, top + hh, fx + bw / 2, top + hh + bh, 0xFF2A1A14);
+		g.fill(fx - bw, top + hh, fx - bw / 2, top + hh + bh, 0xFF3A2A22);
+		g.fill(fx + bw / 2, top + hh, fx + bw, top + hh + bh, 0xFF3A2A22);
+		g.fill(fx - bw / 2, top + hh + bh, fx + bw / 2, feet, 0xFF1E1410);
+		fx2.accept(true);
 	}
 
 	/** A flat portrait of the Voidling; k is the size of one of its pixels. */

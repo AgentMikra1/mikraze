@@ -102,6 +102,12 @@ public final class Catalog {
 		collab("dune", Slot.CAPE, "dune_d", "Dune", 0xFF9B4DFF, 64, 16);
 		collab("dune", Slot.CAPE, "dune_seven", "Lightning 7", 0xFFB472FF, 64, 20);
 		collab("dune", Slot.PET, "dune_void", "Voidling", 0xFF7A2CF0, 1, 0);
+		// Mikraze x Mikra: the Blaze set (its own tab)
+		collab("mikra", Slot.CAPE, "mikra_forged", "Forged M", 0xFFFF8A1F, 64, 16);
+		collab("mikra", Slot.CAPE, "mikra_storm", "Ember Storm", 0xFFFF5A1F, 64, 16);
+		collab("mikra", Slot.CAPE, "mikra_phoenix", "Phoenix", 0xFFFF3A14, 64, 16);
+		collab("mikra", Slot.AURA, "mikra_firering", "Fire Ring", 0xFFFF6A12, 1, 0);
+		collab("mikra", Slot.AURA, "mikra_vortex", "Ember Vortex", 0xFFFFC23D, 1, 0);
 	}
 
 	public static Item get(Slot s, String id) { return id == null ? null : BY_KEY.get(s.key + ":" + id); }

@@ -9,7 +9,7 @@ For each cape:
 import sys, os, math, json
 import numpy as np, cv2
 
-OUT = sys.argv[1]
+OUT = sys.argv[1] if len(sys.argv) > 1 else '.'
 PREV = sys.argv[2] if len(sys.argv) > 2 else None
 W, H, S = 160, 256, 4            # one frame, and how much bigger shapes are drawn
 COLS = 8
@@ -64,6 +64,9 @@ def sheet(frames):
     for i, f in enumerate(frames): out[i // COLS * h:i // COLS * h + h, i % COLS * w:i % COLS * w + w] = f
     return out
 
+# Elytra colours: dark, light, feather line, feather glow (a collab script can change them).
+ELYTRA = ['#16062e', '#4a17a0', '#c99bff', '#8a35ff']
+
 def publish(cid, base, glows, still, lining, trim):
     """Writes the four files."""
     save(cid + '_base', base)
@@ -87,12 +90,12 @@ def publish(cid, base, glows, still, lining, trim):
     ew, eh = 24 * K, 22 * K
     ey, ex = np.mgrid[0:eh, 0:ew].astype(np.float32)
     cloth = cv2.resize(base, (ew, eh), interpolation=cv2.INTER_LINEAR)
-    cloth = mix(rgb('#16062e'), rgb('#4a17a0'), smooth(0, 1, ey / eh)[..., None]) * .75 + cv2.resize(lining, (ew, eh)) * .35
+    cloth = mix(rgb(ELYTRA[0]), rgb(ELYTRA[1]), smooth(0, 1, ey / eh)[..., None]) * .75 + cv2.resize(lining, (ew, eh)) * .35
     for half in (0, 1):
         px = (ex - (2 + 10 * half) * K); ang = (px * (1 if half == 0 else 1)) / K
         line = np.exp(-((np.mod(ang + (ey / K) * .28, 2.5) - 1.25) / .10) ** 2) * ((px >= 0) & (px < 10 * K)) * smooth(0, 8, ey / K)
         halo = np.exp(-((np.mod(ang + (ey / K) * .28, 2.5) - 1.25) / .45) ** 2) * ((px >= 0) & (px < 10 * K)) * smooth(0, 10, ey / K)
-        cloth = cloth + line[..., None] * rgb('#c99bff') * .9 + halo[..., None] * rgb('#8a35ff') * .35
+        cloth = cloth + line[..., None] * rgb(ELYTRA[2]) * .9 + halo[..., None] * rgb(ELYTRA[3]) * .35
     im[0:eh, 22 * K:46 * K, :3] = np.clip(cloth, 0, 1)
     im[0:eh, 22 * K:46 * K, 3] = 1
     save(cid, im)
@@ -306,5 +309,6 @@ def dune_seven():
         glows.append(emit(L))
     publish('dune_seven', base, glows, 34, lining_of(22), rgb('#2a0e62'))
 
-os.makedirs(OUT, exist_ok=True)
-dune_d(); dune_seven()
+if __name__ == '__main__':
+    os.makedirs(OUT, exist_ok=True)
+    dune_d(); dune_seven()
