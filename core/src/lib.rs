@@ -22,6 +22,7 @@ pub mod profiles;
 pub mod replays;
 pub mod settings;
 pub mod share;
+pub mod skinlib;
 pub mod skins;
 pub mod vulkan;
 

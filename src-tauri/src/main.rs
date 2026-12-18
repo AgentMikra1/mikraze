@@ -15,7 +15,7 @@ use mikraze_core::prism::{self, PrismInfo};
 use mikraze_core::settings::{AccountSource, AfterLaunch, LaunchMode, Settings};
 use mikraze_core::import::{self as importer, ImportOptions, ImportReport, Source};
 use mikraze_core::replays::{self, Replay};
-use mikraze_core::{fabric, perf, vulkan, Progress, Reporter};
+use mikraze_core::{fabric, perf, skinlib, vulkan, Progress, Reporter};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::UpdaterExt;
 use serde::Serialize;
@@ -736,6 +736,79 @@ async fn account_skins(state: State<'_, AppState>) -> Res<Vec<SkinEntry>> {
         }
     }
     Ok(out)
+}
+
+// ---------- skins ----------
+
+fn prism_now(state: &AppState) -> Option<prism::PrismInfo> {
+    prism::detect(&Settings::load(&state.paths).prism_exe)
+}
+
+#[tauri::command]
+fn skin_library(state: State<'_, AppState>) -> Vec<skinlib::LibSkin> {
+    skinlib::list(&state.paths)
+}
+
+/// Adds a skin file (the UI sends it as base64, already turned into 64×64).
+#[tauri::command]
+fn skin_import(state: State<'_, AppState>, name: String, png: String, variant: String) -> Res<skinlib::LibSkin> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png.trim()).map_err(|_| "That file couldn't be read.".to_string())?;
+    skinlib::add(&state.paths, &name, &bytes, &variant).map_err(err)
+}
+
+#[tauri::command]
+async fn skin_from_player(state: State<'_, AppState>, player: String) -> Res<skinlib::LibSkin> {
+    skinlib::add_from_player(&state.net, &state.paths, &player).await.map_err(err)
+}
+
+/// A PNG the user dropped onto the Skins window (only .png files, small enough to be a skin).
+#[tauri::command]
+fn read_skin_file(path: String) -> Res<String> {
+    use base64::Engine;
+    let p = std::path::Path::new(&path);
+    if !p.extension().map(|e| e.eq_ignore_ascii_case("png")).unwrap_or(false) {
+        return Err("Skins are PNG files.".into());
+    }
+    let meta = std::fs::metadata(p).map_err(err)?;
+    if !meta.is_file() || meta.len() > 256 * 1024 {
+        return Err("That file is too big to be a skin.".into());
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(p).map_err(err)?))
+}
+
+#[tauri::command]
+fn skin_update(state: State<'_, AppState>, id: String, name: Option<String>, variant: Option<String>) -> Res<()> {
+    skinlib::update(&state.paths, &id, name.as_deref(), variant.as_deref()).map_err(err)
+}
+
+#[tauri::command]
+fn skin_delete(state: State<'_, AppState>, id: String) -> Res<()> {
+    skinlib::remove(&state.paths, &id).map_err(err)
+}
+
+#[tauri::command]
+async fn skin_account(state: State<'_, AppState>, key: String) -> Res<skinlib::AccountSkin> {
+    let prism = prism_now(&state);
+    skinlib::account(&state.net, &state.paths, prism.as_ref(), &key).await.map_err(err)
+}
+
+#[tauri::command]
+async fn skin_apply(state: State<'_, AppState>, key: String, id: String, variant: Option<String>) -> Res<skinlib::AccountSkin> {
+    let prism = prism_now(&state);
+    skinlib::apply(&state.net, &state.paths, prism.as_ref(), &key, &id, variant.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
+async fn skin_reset(state: State<'_, AppState>, key: String) -> Res<skinlib::AccountSkin> {
+    let prism = prism_now(&state);
+    skinlib::reset(&state.net, &state.paths, prism.as_ref(), &key).await.map_err(err)
+}
+
+#[tauri::command]
+async fn skin_cape(state: State<'_, AppState>, key: String, cape: Option<String>) -> Res<skinlib::AccountSkin> {
+    let prism = prism_now(&state);
+    skinlib::set_cape(&state.net, &state.paths, prism.as_ref(), &key, cape.as_deref()).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1673,6 +1746,16 @@ fn main() {
             preview_mkz,
             import_mkz,
             account_skins,
+            skin_library,
+            skin_import,
+            skin_from_player,
+            skin_update,
+            read_skin_file,
+            skin_delete,
+            skin_account,
+            skin_apply,
+            skin_reset,
+            skin_cape,
             launch_game,
             prism_status,
             pick_prism_exe,

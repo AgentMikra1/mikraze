@@ -220,6 +220,7 @@ async function cosSave(env, body) {
   if (!cur && Object.values(index).filter((e) => e.w === who).length >= MAX_ACCOUNTS)
     return json({ ok: false, message: `One Mikraze code can dress up to ${MAX_ACCOUNTS} accounts.` }, 403);
   index[uuid] = {
+    ...(cur || {}),
     n: String(body.name || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 16),
     c: cleanCosmetics(body.cosmetics),
     w: who,
@@ -232,9 +233,75 @@ async function cosSave(env, body) {
 async function cosAll(env) {
   const index = await env.CODES.get("cos:index", { type: "json", cacheTtl: 60 }) || {};
   const users = {};
-  for (const [uuid, e] of Object.entries(index)) users[uuid] = { n: e.n, c: e.c };
+  for (const [uuid, e] of Object.entries(index)) {
+    users[uuid] = { n: e.n, c: e.c };
+    if (e.s) { users[uuid].s = e.s; users[uuid].sv = e.sv || "classic"; }
+  }
   return new Response(JSON.stringify({ ok: true, users }), {
     headers: { "content-type": "application/json", "cache-control": "public, max-age=30" },
+  });
+}
+
+/**
+ * Mikraze skins, for offline accounts only (version-3 UUIDs), so nobody can cover up a real player's
+ * skin. The PNG lives under skin:<uuid>; the index carries its short hash so games know to fetch it.
+ */
+const isOfflineUuid = (u) => UUID_RE.test(u) && u[12] === "3";
+
+function pngSize(bytes) {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (bytes.length < 24 || sig.some((b, i) => bytes[i] !== b)) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset);
+  return [dv.getUint32(16), dv.getUint32(20)];
+}
+
+async function skinSave(env, body, remove) {
+  const who = await tokenOwner(env, body.token);
+  if (!who) return json({ ok: false, reason: "token", message: "Sign in again from the launcher." }, 401);
+  const uuid = cleanUuid(body.uuid);
+  if (!isOfflineUuid(uuid)) return json({ ok: false, message: "Mikraze skins are for offline accounts. Microsoft accounts change their real skin." }, 400);
+  const index = await loadIndex(env);
+  const cur = index[uuid];
+  if (cur && cur.w !== who) return json({ ok: false, message: "This account belongs to another Mikraze user." }, 403);
+  if (remove) {
+    if (cur) { delete cur.s; delete cur.sv; await env.CODES.put("cos:index", JSON.stringify(index)); }
+    await env.CODES.delete(`skin:${uuid}`);
+    return json({ ok: true });
+  }
+  let bytes;
+  try { bytes = Uint8Array.from(atob(String(body.png || "")), (c) => c.charCodeAt(0)); } catch { bytes = new Uint8Array(); }
+  const size = pngSize(bytes);
+  if (!size || bytes.length > 65536 || size[0] !== 64 || size[1] !== 64) return json({ ok: false, message: "A skin must be a 64×64 PNG." }, 400);
+  if (!cur && Object.values(index).filter((e) => e.w === who).length >= MAX_ACCOUNTS)
+    return json({ ok: false, message: `One Mikraze code can dress up to ${MAX_ACCOUNTS} accounts.` }, 403);
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-1", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 16);
+  const variant = body.variant === "slim" ? "slim" : "classic";
+  await env.CODES.put(`skin:${uuid}`, bytes, { metadata: { v: variant, h: hash } });
+  index[uuid] = {
+    ...(cur || { c: {} }),
+    n: String(body.name || (cur && cur.n) || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 16),
+    w: who,
+    t: Date.now(),
+    s: hash,
+    sv: variant,
+  };
+  await env.CODES.put("cos:index", JSON.stringify(index));
+  return json({ ok: true, hash });
+}
+
+async function skinGet(env, uuid) {
+  uuid = cleanUuid(uuid);
+  if (!isOfflineUuid(uuid)) return json({ ok: false, message: "Not found." }, 404);
+  const { value, metadata } = await env.CODES.getWithMetadata(`skin:${uuid}`, { type: "arrayBuffer", cacheTtl: 60 });
+  if (!value) return json({ ok: false, message: "No Mikraze skin." }, 404);
+  return new Response(value, {
+    headers: {
+      "content-type": "image/png",
+      "x-skin-variant": (metadata && metadata.v) || "classic",
+      "x-skin-hash": (metadata && metadata.h) || "",
+      "access-control-expose-headers": "x-skin-variant, x-skin-hash",
+      "cache-control": "public, max-age=30",
+    },
   });
 }
 
@@ -327,6 +394,7 @@ export default {
       if (pathname === "/live") return live(request, env, url);
       if (pathname === "/social") return social(request, env, url);
       if (request.method === "GET" && pathname === "/cos/all") return cosAll(env);
+      if (request.method === "GET" && pathname.startsWith("/skin/")) return skinGet(env, pathname.slice(6));
       if (request.method === "POST" && pathname === "/cos/token") return cosToken(request, env, await request.text());
       if (request.method !== "POST") return json({ ok: false, message: "Use POST." }, 405);
       if (pathname.startsWith("/admin/")) return admin(request, env, pathname);
@@ -334,6 +402,8 @@ export default {
       if (pathname === "/activate") return verify(env, body, true);
       if (pathname === "/check") return verify(env, body, false);
       if (pathname === "/cos/save") return cosSave(env, body);
+      if (pathname === "/skin/save") return skinSave(env, body, false);
+      if (pathname === "/skin/remove") return skinSave(env, body, true);
       return json({ ok: false, message: "Not found." }, 404);
     } catch (e) {
       return json({ ok: false, message: "Server error." }, 500);

@@ -3,7 +3,8 @@
 //! Prism has an approved Microsoft login and an official command line (`--launch`, `--profile`,
 //! `--server`). Mikraze gives each profile a matching Prism instance whose game folder is a *link*
 //! to the Mikraze profile folder, so mods, settings, worlds and replays are the same files.
-//! We only ever read the account *names* from Prism, never its login tokens.
+//! We read the account names and skins from Prism. Its login tokens are left alone, except one
+//! that skinlib.rs borrows for a single skin or cape change you asked for (sent only to Mojang).
 
 use crate::paths::Paths;
 use crate::profiles::Profile;

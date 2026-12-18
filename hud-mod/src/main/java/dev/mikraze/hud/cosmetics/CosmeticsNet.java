@@ -110,6 +110,7 @@ public final class CosmeticsNet {
 				JsonObject users = GSON.fromJson(resp.body(), JsonObject.class).getAsJsonObject("users");
 				Map<UUID, Map<Slot, String>> fresh = new ConcurrentHashMap<>();
 				Map<String, Map<Slot, String>> names = new ConcurrentHashMap<>();
+				Map<UUID, String[]> skins = new java.util.HashMap<>();
 				for (var e : users.entrySet()) {
 					UUID id = parseUuid(e.getKey());
 					if (id == null) continue;
@@ -120,9 +121,12 @@ public final class CosmeticsNet {
 						if (s != null && Catalog.get(s, ce.getValue().getAsString()) != null) wear.put(s, ce.getValue().getAsString());
 					}
 					fresh.put(id, wear);
+					JsonObject u = e.getValue().getAsJsonObject();
+					if (u.has("s")) skins.put(id, new String[] {u.get("s").getAsString(), u.has("sv") ? u.get("sv").getAsString() : "classic"});
 					var n = e.getValue().getAsJsonObject().get("n");
 					if (n != null && !n.getAsString().isEmpty()) names.put(n.getAsString().toLowerCase(java.util.Locale.ROOT), wear);
 				}
+				MikrazeSkins.update(server, skins);
 				OTHERS.keySet().retainAll(fresh.keySet());
 				OTHERS.putAll(fresh);
 				BY_NAME.keySet().retainAll(names.keySet());

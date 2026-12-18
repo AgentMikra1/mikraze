@@ -3,6 +3,18 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.13.0",
+    title: "Skins",
+    items: [
+      ["🎨", "Change your skin in Mikraze", "Open the account menu and click Change skin (or the 🎨 next to an account)."],
+      ["🧍", "3D preview", "See any skin in 3D before you wear it: drag to turn, scroll to zoom, and try Walk, Run and Spin."],
+      ["📚", "Skin library", "Add skin files (or drop them on the window), or copy any player's skin by name. Switch between them in one click."],
+      ["💪", "Classic or slim arms", "Pick the arm type for every skin."],
+      ["🧣", "Capes", "Pick which of your Minecraft capes you show, or none."],
+      ["👥", "Skins for offline accounts", "Offline accounts get a Mikraze skin that every Mikraze player sees in game."],
+    ],
+  },
+  {
     version: "0.12.0",
     title: "Mikraze × Dune",
     items: [

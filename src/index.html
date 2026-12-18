@@ -382,6 +382,58 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-skins" class="skins-dlg">
+    <div class="sk-head">
+      <div>
+        <h2 class="hot-text">Skins</h2>
+        <div class="sk-sub" id="sk-sub">Pick a skin, then wear it.</div>
+      </div>
+      <div class="sk-acc-wrap">
+        <button type="button" class="sk-acc" id="sk-acc"></button>
+        <div class="menu hidden sk-acc-menu" id="sk-acc-menu"></div>
+      </div>
+      <button type="button" class="btn ghost small sk-close" id="sk-close">Close</button>
+    </div>
+    <div class="sk-body">
+      <div class="sk-stage">
+        <div class="sk-view" id="sk-view">
+          <canvas id="sk-canvas"></canvas>
+          <div class="sk-loading" id="sk-loading"><span class="on-spinner"></span></div>
+          <div class="sk-anim">
+            <button type="button" data-anim="idle" class="on" title="Stand">Idle</button>
+            <button type="button" data-anim="walk" title="Walk">Walk</button>
+            <button type="button" data-anim="run" title="Run">Run</button>
+            <button type="button" data-anim="spin" title="Turn around">Spin</button>
+          </div>
+          <div class="sk-tag" id="sk-tag"></div>
+        </div>
+        <div class="sk-arms" role="radiogroup" aria-label="Arms">
+          <button type="button" data-arms="classic" class="on">Classic arms</button>
+          <button type="button" data-arms="slim">Slim arms</button>
+        </div>
+        <button type="button" class="btn hot full" id="sk-wear">Wear this skin</button>
+        <button type="button" class="btn ghost small full" id="sk-reset">Back to default skin</button>
+      </div>
+      <div class="sk-side">
+        <div class="sk-tools">
+          <button type="button" class="btn small" id="sk-add">＋ Add skin file</button>
+          <form class="sk-player" id="sk-player-form">
+            <input id="sk-player" maxlength="16" placeholder="Copy from player name" autocomplete="off" spellcheck="false" />
+            <button class="btn small" id="sk-player-go">Get</button>
+          </form>
+          <input type="file" id="sk-file" accept="image/png" multiple hidden />
+        </div>
+        <div class="sk-label">Library <span id="sk-count"></span></div>
+        <div class="sk-grid" id="sk-grid"></div>
+        <div id="sk-capes-wrap" class="hidden">
+          <div class="sk-label">Capes <span class="sk-note">Your Minecraft capes · everyone sees them</span></div>
+          <div class="sk-capes" id="sk-capes"></div>
+        </div>
+      </div>
+    </div>
+    <div class="sk-drop" id="sk-drop">Drop skin files to add them</div>
+  </dialog>
+
   <dialog id="dlg-offline">
     <form method="dialog" class="form">
       <h2 class="hot-text">Offline account</h2>
@@ -582,7 +634,9 @@
 
   <div id="toasts" class="toasts"></div>
   <canvas id="burst" class="burst" aria-hidden="true"></canvas>
+  <script src="vendor/skinview3d.bundle.js"></script>
   <script src="changelog.js"></script>
+  <script src="skins.js"></script>
   <script src="effects.js"></script>
   <script src="app.js"></script>
   <script src="friends.js"></script>

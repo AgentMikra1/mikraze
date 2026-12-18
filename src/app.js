@@ -231,6 +231,7 @@ function renderAccount() {
         <span class="acc-head">${head(a.key)}</span>
         <span class="acc-info"><b>${esc(a.name)}</b><small class="${a.online ? "prism" : ""}">${a.label}</small></span>
         ${on ? '<span class="acc-check">✓</span>' : ""}
+        <button class="acc-skin" data-skin-acc="${esc(a.key)}" title="Change ${esc(a.name)}'s skin">🎨</button>
         ${a.source === "local" ? `<button class="acc-x" data-remove-acc="${esc(a.id)}" title="Remove ${esc(a.name)}">✕</button>` : ""}
       </div>`;
   };
@@ -242,6 +243,7 @@ function renderAccount() {
     '<div class="sep"></div>' +
     `<button data-acc-action="online"><span>＋ Add online account</span><span class="tag">Microsoft</span></button>` +
     `<button data-acc-action="offline"><span>＋ Add offline account</span></button>` +
+    (list.length ? `<button data-acc-action="skins"><span>🎨 Change skin</span><span class="tag">Skins</span></button>` : "") +
     (state.prism ? `<button data-acc-action="refresh"><span>↻ Refresh Prism accounts</span></button>` : "");
   paintHeads();
 
@@ -1470,10 +1472,20 @@ function wire() {
     try { state.profiles = (await call("bootstrap")).profiles; renderProfile(); } catch {}
   });
   // Drag a .mkz onto the window.
-  listen("tauri://drag-enter", (e) => { if ((e.payload.paths || []).some((x) => x.toLowerCase().endsWith(".mkz"))) $("drop-overlay").classList.remove("hidden"); });
-  listen("tauri://drag-leave", () => $("drop-overlay").classList.add("hidden"));
+  // Or skin PNGs onto the Skins window.
+  const skinsOpen = () => $("dlg-skins").open;
+  listen("tauri://drag-enter", (e) => {
+    const paths = e.payload.paths || [];
+    if (skinsOpen()) { if (paths.some((x) => x.toLowerCase().endsWith(".png"))) $("dlg-skins").classList.add("dragging"); return; }
+    if (paths.some((x) => x.toLowerCase().endsWith(".mkz"))) $("drop-overlay").classList.remove("hidden");
+  });
+  listen("tauri://drag-leave", () => { $("drop-overlay").classList.add("hidden"); $("dlg-skins").classList.remove("dragging"); });
   listen("tauri://drag-drop", (e) => {
     $("drop-overlay").classList.add("hidden");
+    if (skinsOpen()) {
+      $("dlg-skins").classList.remove("dragging");
+      return skAddPaths((e.payload.paths || []).filter((x) => x.toLowerCase().endsWith(".png")));
+    }
     const f = (e.payload.paths || []).find((x) => x.toLowerCase().endsWith(".mkz"));
     if (f) openMkz(f);
   });
@@ -1549,6 +1561,11 @@ function wire() {
   document.addEventListener("click", () => $("account-menu").classList.add("hidden"));
   $("account-menu").addEventListener("click", async (e) => {
     e.stopPropagation();
+    const sk = e.target.closest("[data-skin-acc]");
+    if (sk || e.target.closest('[data-acc-action="skins"]')) {
+      $("account-menu").classList.add("hidden");
+      return openSkins(sk ? sk.dataset.skinAcc : currentAccount()?.key);
+    }
     const rm = e.target.closest("[data-remove-acc]");
     const pick = e.target.closest("[data-pick]");
     const act = e.target.closest("[data-acc-action]");

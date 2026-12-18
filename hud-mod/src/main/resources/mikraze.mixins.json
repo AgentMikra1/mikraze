@@ -16,6 +16,7 @@
     "AvatarRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",
+    "PlayerInfoMixin",
     "PlayerModelMixin",
     "PlayerTabOverlayMixin",
     "ScreenEffectRendererMixin"
