@@ -82,7 +82,7 @@ def trim(base, col, at=5.5):
     t = np.exp(-((border_dist() - at) / .8) ** 2)
     return base + t[..., None] * rgb(col) * .75, t
 
-# ------------------------------------------------------------------ 1. Forged M: fire whooshes across it
+# ------------------------------------------------------------------ 1. Forged M: a molten M that glows with heat
 
 def forged():
     let, D, bev = letter(M())
@@ -93,31 +93,16 @@ def forged():
     metal = mix(rgb('#ffd27a'), rgb('#7a2408'), smooth(74, 168, yy)[..., None]) + bev[..., None] * np.array([.35, .25, .15], np.float32)
     base = mix(base, np.clip(metal, 0, 1), let[..., None])
     edge = np.exp(-((D - 1) / .9) ** 2) * let
-    # Fire: wrapping noise stretched sideways (wind), scrolled right a whole number of times per loop.
-    big = fft_noise(7, 256, 256, beta=2.6, sx=3.0, sy=1.0)
-    fine = fft_noise(8, 256, 256, beta=2.0, sx=2.5, sy=1.0)
-    warp = fft_noise(9, 256, 256, beta=3.0)
     glows = []
     for i in range(N):
         t = i / N
-        # Two gusts a loop, each sweeping left to right across the whole cape (off-screen at both ends).
-        gust = np.zeros((H, W), np.float32)
-        for g0 in (0, .5):
-            c = -.6 + 2.2 * ((t + g0) * 2 % 1)
-            lead = U - c + .25 * (V - .5)                          # leading edge leans with the wind
-            gust = np.maximum(gust, np.exp(-(lead / .26) ** 2 * (lead > 0) - (lead / .6) ** 2 * (lead <= 0)))
-        wy = scroll(warp, -256 * t, 0) * 30
-        n = scroll(big, -512 * t, 0, warp_y=wy)
-        n2 = scroll(fine, -768 * t, 0, warp_y=wy * .6)
-        band = np.exp(-((V - .5) / .34) ** 2)
-        f = (n * .7 + n2 * .3 - .5) * 2.4 + gust * (.75 + .2 * band) - .62
-        flame = smooth(.0, .5, f)
-        heat = blur(gust, 6) * let                                 # the metal glows where the fire passes
-        L = fire(flame * (.75 + .3 * n2), 1.25) + (glowblur(flame, 5) * .35)[..., None] * rgb('#ff3d0a')
-        L += (heat * 1.1)[..., None] * rgb('#ffb347') + (heat ** 2 * edge * 1.2)[..., None] * rgb('#fff6e0') + (edge * .35)[..., None] * rgb('#ffd27a')
-        L += (glowblur(let, 4) * (1 - let) * (.15 + .5 * gust))[..., None] * rgb('#ff6a1f')
-        L += (embers(i, 11, 34, drift=.6) * (.7 + .5 * gust))[..., None] * rgb('#ffb34a')
-        L += (tr * (.25 + .35 * gust.max()))[..., None] * rgb('#ff8a3d')
+        # No flames: the M breathes with heat, slowly in and out, while embers drift up.
+        pulse = .5 - .5 * math.cos(TAU * t)
+        heat = let * (.35 + .65 * pulse)
+        L = (heat * .9)[..., None] * rgb('#ffb347') + (heat ** 2 * edge * 1.2)[..., None] * rgb('#fff6e0') + (edge * (.3 + .3 * pulse))[..., None] * rgb('#ffd27a')
+        L += (glowblur(let, 4) * (1 - let) * (.2 + .45 * pulse))[..., None] * rgb('#ff6a1f') + (glowblur(let, 14) * (1 - let) * (.1 + .3 * pulse))[..., None] * rgb('#ff3d0a')
+        L += (embers(i, 11, 34, drift=.3) * .9)[..., None] * rgb('#ffb34a')
+        L += (tr * (.25 + .3 * pulse))[..., None] * rgb('#ff8a3d')
         glows.append(emit(L))
     publish('mikra_forged', base, glows, 20, lining(21), rgb('#5a1a06'))
 

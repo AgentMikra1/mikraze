@@ -3,6 +3,13 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.14.1",
+    title: "Calmer Forged M",
+    items: [
+      ["Ⓜ", "Forged M without the fire", "The flames are gone: the gold M now glows with heat, brighter and dimmer, while embers drift up."],
+    ],
+  },
+  {
     version: "0.14.0",
     title: "Mikraze × Mikra",
     items: [
