@@ -1472,6 +1472,10 @@ function wire() {
     try { state.profiles = (await call("bootstrap")).profiles; renderProfile(); } catch {}
   });
   // Drag a .mkz onto the window.
+  listen("mikraze://note", async (e) => {
+    shaderNotes({ notes: [e.payload] });
+    try { state.profiles = (await call("bootstrap")).profiles; renderProfile(); } catch {}
+  });
   // Or skin PNGs onto the Skins window.
   const skinsOpen = () => $("dlg-skins").open;
   listen("tauri://drag-enter", (e) => {
@@ -1624,7 +1628,9 @@ function wire() {
     if (rm) {
       const c = p.content.find((x) => x.project_id === rm.dataset.remove);
       if (!confirm(`Remove ${c?.title}?`)) return;
-      upsertProfile(await call("remove_content", { profileId: p.id, projectId: rm.dataset.remove }));
+      const res = await call("remove_content", { profileId: p.id, projectId: rm.dataset.remove });
+      upsertProfile(res.profile);
+      shaderNotes(res.report);
       renderProfile();
     }
   };
@@ -1632,7 +1638,9 @@ function wire() {
     const t = e.target.closest("[data-toggle]");
     if (!t) return;
     const p = profile();
-    upsertProfile(await call("set_enabled", { profileId: p.id, projectId: t.dataset.toggle, enabled: t.checked }));
+    const res = await call("set_enabled", { profileId: p.id, projectId: t.dataset.toggle, enabled: t.checked });
+    upsertProfile(res.profile);
+    shaderNotes(res.report);
     renderProfile();
   };
   for (const id of ["mods-list", "packs-list"]) {
@@ -1669,6 +1677,7 @@ function wire() {
       const kind = state.browse.kind === "performance" ? "mod" : state.browse.kind;
       const res = await call("install", { profileId: p.id, projectId: b.dataset.install, kind });
       upsertProfile(res.profile);
+      shaderNotes(res.report);
       b.textContent = "✓ Installed";
       b.classList.remove("hot");
       b.classList.add("done");
@@ -2175,3 +2184,8 @@ async function saveRam(v) {
   window.addEventListener("focus", recheckActivation);
   document.fonts.ready.then(() => FX.moveGlow($("tab-glow"), document.querySelector("#tabs button.active")));
 })();
+
+// Shaders moved a profile to OpenGL (or back to Vulkan): say so.
+function shaderNotes(report) {
+  for (const n of report?.notes || []) toast(n.includes("OpenGL") ? "Shaders need OpenGL" : "Back on Vulkan", n);
+}

@@ -415,6 +415,7 @@ async fn update_profile(
     let mut report = InstallReport::default();
     if let Some(r) = renderer {
         p.renderer = r;
+        p.renderer_before_shaders = None; // your own choice wins
         profiles::save(&state.paths, &p).map_err(err)?;
         report = perf::sync_renderer(&state.net, &state.paths, &mut p, r.uses_vulkan(state.vulkan))
             .await
@@ -461,6 +462,21 @@ async fn search(
     modrinth::search(&state.net, kind, &query, &p.mc_version, offset, category.as_deref()).await.map_err(err)
 }
 
+/// After shaders change: moves the profile to OpenGL (or back) and swaps the Vulkan mod to match.
+/// Adds a note to the report so the launcher can say what happened.
+async fn shader_sync(state: &AppState, p: &mut Profile, report: &mut InstallReport) {
+    let Some(sw) = profiles::shader_renderer(p, state.vulkan) else { return };
+    let _ = profiles::save(&state.paths, p);
+    let use_vk = p.renderer.uses_vulkan(state.vulkan);
+    if let Ok(r) = perf::sync_renderer(&state.net, &state.paths, p, use_vk).await {
+        report.skipped.extend(r.skipped);
+    }
+    report.notes.push(match sw {
+        profiles::ShaderSwitch::ToOpenGl => "Switched this profile to OpenGL, because shaders don't work with Vulkan yet.".into(),
+        profiles::ShaderSwitch::Back => "No shaders are on any more, so this profile is back on Vulkan.".into(),
+    });
+}
+
 #[tauri::command]
 async fn install(state: State<'_, AppState>, profile_id: String, project_id: String, kind: ContentKind) -> Res<ProfileResult> {
     let _guard = state.edit_lock.lock().await;
@@ -472,24 +488,29 @@ async fn install(state: State<'_, AppState>, profile_id: String, project_id: Str
         let iris = modrinth::ensure_iris(&state.net, &state.paths, &mut p).await;
         report.installed.extend(iris.installed);
         report.skipped.extend(iris.skipped);
+        shader_sync(&state, &mut p, &mut report).await;
     }
     Ok(ProfileResult { profile: p, report })
 }
 
 #[tauri::command]
-async fn set_enabled(state: State<'_, AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<Profile> {
+async fn set_enabled(state: State<'_, AppState>, profile_id: String, project_id: String, enabled: bool) -> Res<ProfileResult> {
     let _guard = state.edit_lock.lock().await;
     let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
     profiles::set_enabled(&state.paths, &mut p, &project_id, enabled).map_err(err)?;
-    Ok(p)
+    let mut report = InstallReport::default();
+    shader_sync(&state, &mut p, &mut report).await;
+    Ok(ProfileResult { profile: p, report })
 }
 
 #[tauri::command]
-async fn remove_content(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<Profile> {
+async fn remove_content(state: State<'_, AppState>, profile_id: String, project_id: String) -> Res<ProfileResult> {
     let _guard = state.edit_lock.lock().await;
     let mut p = profiles::load(&state.paths, &profile_id).map_err(err)?;
     profiles::remove_content(&state.paths, &mut p, &project_id).map_err(err)?;
-    Ok(p)
+    let mut report = InstallReport::default();
+    shader_sync(&state, &mut p, &mut report).await;
+    Ok(ProfileResult { profile: p, report })
 }
 
 /// Sub-folders the profile page can open directly.
@@ -919,6 +940,12 @@ async fn launch_game(app: AppHandle, state: State<'_, AppState>, profile_id: Str
         let _ = mikraze_core::hud::ensure(&state.net, &state.paths, &mut profile).await;
         // Every Fabric profile has Fabric API (unless you removed it on purpose).
         let _ = perf::ensure_fabric_api(&state.net, &state.paths, &mut profile).await;
+        // Shaders added before Mikraze switched renderers by itself: fix it now.
+        let mut rep = InstallReport::default();
+        shader_sync(&state, &mut profile, &mut rep).await;
+        if let Some(n) = rep.notes.first() {
+            let _ = app.emit("mikraze://note", n.clone());
+        }
     }
     // Cosmetics login for the HUD mod (capes, emotes... seen by other Mikraze players).
     mikraze_core::cosmetics::prepare(&state.paths, &state.net, &profile.id).await;

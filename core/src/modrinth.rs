@@ -92,6 +92,8 @@ pub async fn project_info(net: &Net, id: &str) -> Result<Project> {
 pub struct InstallReport {
     pub installed: Vec<String>,
     pub skipped: Vec<Skipped>,
+    /// Things worth telling you (like "switched to OpenGL").
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -177,6 +179,7 @@ pub async fn ensure_iris(net: &Net, paths: &Paths, profile: &mut Profile) -> Ins
         Err(e) => InstallReport {
             installed: vec![],
             skipped: vec![Skipped { name: "Iris (needed for shaders)".into(), reason: e.to_string() }],
+            notes: vec![],
         },
     }
 }

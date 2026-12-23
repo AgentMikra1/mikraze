@@ -101,6 +101,17 @@ pub struct Profile {
     /// Seconds played when the game was started directly by Mikraze (Prism keeps its own count).
     #[serde(default)]
     pub play_seconds: u64,
+    /// Set when Mikraze moved this profile to OpenGL because of shader packs (Iris only works on
+    /// OpenGL): the renderer it had before, to go back to once no shaders are on.
+    #[serde(default)]
+    pub renderer_before_shaders: Option<Renderer>,
+}
+
+/// What shader_renderer changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShaderSwitch {
+    ToOpenGl,
+    Back,
 }
 
 impl Profile {
@@ -111,6 +122,7 @@ impl Profile {
             mc_version: mc_version.to_string(),
             loader_version: loader_version.to_string(),
             renderer,
+            renderer_before_shaders: None,
             ram_mb,
             created: crate::now_secs(),
             last_played: None,
@@ -179,6 +191,24 @@ pub fn delete(paths: &Paths, id: &str) -> Result<()> {
 }
 
 /// Turns a mod or pack on/off by renaming its file to/from ".disabled".
+/// Shader packs need OpenGL: moves a profile with shaders on to OpenGL, and back to the renderer
+/// it had once no shader is on (unless you picked a renderer yourself since). Doesn't save.
+pub fn shader_renderer(p: &mut Profile, gpu_vulkan: bool) -> Option<ShaderSwitch> {
+    let shaders = p.content.iter().any(|c| c.kind == ContentKind::Shader && c.enabled);
+    if shaders && p.renderer.uses_vulkan(gpu_vulkan) {
+        p.renderer_before_shaders = Some(p.renderer);
+        p.renderer = Renderer::OpenGl;
+        return Some(ShaderSwitch::ToOpenGl);
+    }
+    if !shaders && p.renderer == Renderer::OpenGl {
+        if let Some(before) = p.renderer_before_shaders.take() {
+            p.renderer = before;
+            return Some(ShaderSwitch::Back);
+        }
+    }
+    None
+}
+
 pub fn set_enabled(paths: &Paths, p: &mut Profile, project_id: &str, enabled: bool) -> Result<()> {
     let idx = p
         .content
@@ -211,4 +241,36 @@ pub fn remove_content(paths: &Paths, p: &mut Profile, project_id: &str) -> Resul
         save(paths, p)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod shader_switch_tests {
+    use super::*;
+
+    fn shader(on: bool) -> ContentEntry {
+        let mut c: ContentEntry = serde_json::from_value(serde_json::json!({"project_id":"bsl","slug":"bsl","title":"BSL","kind":"shader","file_name":"bsl.zip","version_id":"v","version_number":"1","enabled":on})).unwrap();
+        c.enabled = on;
+        c
+    }
+
+    #[test]
+    fn shaders_move_to_opengl_and_back() {
+        let mut p = Profile::new("x", "1.21.11", "0.17", Renderer::Auto, 4096);
+        assert_eq!(shader_renderer(&mut p, true), None);
+        p.content.push(shader(true));
+        assert_eq!(shader_renderer(&mut p, true), Some(ShaderSwitch::ToOpenGl));
+        assert_eq!(p.renderer, Renderer::OpenGl);
+        assert_eq!(shader_renderer(&mut p, true), None);
+        p.content[0].enabled = false;
+        assert_eq!(shader_renderer(&mut p, true), Some(ShaderSwitch::Back));
+        assert_eq!(p.renderer, Renderer::Auto);
+        // A PC without Vulkan is on OpenGL anyway: nothing to do.
+        p.content[0].enabled = true;
+        assert_eq!(shader_renderer(&mut p, false), None);
+        // You chose OpenGL yourself: removing shaders keeps it.
+        let mut q = Profile::new("y", "1.21.11", "0.17", Renderer::OpenGl, 4096);
+        q.content.push(shader(false));
+        assert_eq!(shader_renderer(&mut q, true), None);
+        assert_eq!(q.renderer, Renderer::OpenGl);
+    }
 }
