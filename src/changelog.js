@@ -3,6 +3,17 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.15.0",
+    title: "Mikraze Shaders",
+    items: [
+      ["✨", "Mikraze Shaders", "Our own shaders, made for Mikraze. They work with Vulkan too. Turn them on in the new Shaders tab (Right Shift)."],
+      ["🌅", "Sun rays, glow and haze", "Light streams past trees toward the sun, bright things glow softly, and far land fades into the sky."],
+      ["🧱", "Soft shadows in corners", "Corners, cracks and the ground under leaves get darker, so blocks look more solid."],
+      ["🎨", "Four looks", "Mikraze, Vibrant, Natural or Cinematic, with sliders for every effect and a Fast or High quality setting."],
+      ["🔁", "Shader packs switch to OpenGL by themselves", "Add a shader pack (like BSL) and that profile switches to OpenGL; remove the last pack and it goes back to Vulkan."],
+    ],
+  },
+  {
     version: "0.14.1",
     title: "Calmer Forged M",
     items: [

@@ -43,6 +43,7 @@ public final class Modules {
 	public static final WorldModules.Scoreboard SCOREBOARD = new WorldModules.Scoreboard();
 	public static final TitleMenu TITLE_MENU = new TitleMenu();
 	public static final CosmeticsModule COSMETICS = new CosmeticsModule();
+	public static final dev.mikraze.hud.shaders.ShadersModule SHADERS = new dev.mikraze.hud.shaders.ShadersModule();
 	public static final FriendsModule FRIENDS = new FriendsModule();
 	// World
 	public static final TimeChanger TIME_CHANGER = new TimeChanger();
@@ -57,7 +58,7 @@ public final class Modules {
 		HUD_THEME, FPS, CPS, KEYSTROKES, ARMOR, POTIONS, COORDS, COMPASS, PING, CLOCK,
 		SPEED, BIOME, DAY, SERVER, MEMORY, SESSION, LIGHT, SATURATION,
 		COMBO, REACH, COOLDOWNS, ITEM_COUNTER, HIDE_TOTEM,
-		CROSSHAIR, FULLBRIGHT, LOW_FIRE, LOW_SHIELD, NO_HURT_CAM, CLEAN_OVERLAYS, SCOREBOARD, TITLE_MENU, COSMETICS, FRIENDS,
+		CROSSHAIR, FULLBRIGHT, LOW_FIRE, LOW_SHIELD, NO_HURT_CAM, CLEAN_OVERLAYS, SCOREBOARD, TITLE_MENU, COSMETICS, SHADERS, FRIENDS,
 		TIME_CHANGER, CLEAR_WEATHER,
 		ZOOM, FREELOOK, TOGGLE_SPRINT, CHAT_TIME);
 

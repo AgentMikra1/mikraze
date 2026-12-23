@@ -5,6 +5,7 @@
   "client": [
     "CameraMixin",
     "CapeLayerMixin",
+    "GameRendererShadersMixin",
     "ChatComponentMixin",
     "ClientLevelDataMixin",
     "EntityMixin",
