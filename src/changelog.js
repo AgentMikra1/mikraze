@@ -3,6 +3,13 @@
 // Keep it short and in plain words: what you can do now, not how it's built.
 window.MIKRAZE_CHANGELOG = [
   {
+    version: "0.15.1",
+    title: "Skin upload fixed",
+    items: [
+      ["🎨", "Adding skin files works again", "Picking a skin file or dropping one on the Skins window failed every time. Now it adds the skin to your library."],
+    ],
+  },
+  {
     version: "0.15.0",
     title: "Mikraze Shaders",
     items: [

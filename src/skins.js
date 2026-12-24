@@ -87,11 +87,17 @@ function skUpgradeLegacy(img) {
 async function skReadFile(file) {
   if (!/\.png$/i.test(file.name) && file.type !== "image/png") throw new Error(`${file.name} isn't a PNG skin.`);
   if (file.size > 256 * 1024) throw new Error(`${file.name} is too big to be a skin.`);
-  const url = URL.createObjectURL(file);
-  try {
+  // A data: URL, not a blob: one: the launcher's security policy only lets images load from data:.
+  const url = await new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = () => fail(new Error(`Couldn't read ${file.name}.`));
+    r.readAsDataURL(file);
+  });
+  {
     const img = new Image();
     img.src = url;
-    await img.decode();
+    try { await img.decode(); } catch { throw new Error(`${file.name} isn't a working PNG image.`); }
     let cv;
     if (img.width === 64 && img.height === 64) {
       cv = document.createElement("canvas");
@@ -110,8 +116,6 @@ async function skReadFile(file) {
       throw new Error(`${file.name} is ${img.width}×${img.height}; skins are 64×64.`);
     }
     return { png: cv.toDataURL("image/png").split(",")[1], slim: skLooksSlim(cv) };
-  } finally {
-    URL.revokeObjectURL(url);
   }
 }
 
